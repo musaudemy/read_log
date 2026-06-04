@@ -1,0 +1,12 @@
+{
+  "//": "Use the project's FVM-pinned Flutter (3.35.7), not the global SDK. Without this, VS Code/Dart would pick up the global Flutter 3.24.2 and re-introduce the plugin/SDK build skew.",
+  "dart.flutterSdkPath": ".fvm/flutter_sdk",
+  "search.exclude": {
+    "**/.fvm": true,
+    "**/.dart_tool": true,
+    "**/build": true
+  },
+  "files.watcherExclude": {
+    "**/.fvm": true
+  }
+}
