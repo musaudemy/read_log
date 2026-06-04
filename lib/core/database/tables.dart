@@ -33,6 +33,59 @@ class Books extends Table {
   /// When the book was finished (`currentPage >= totalPages`); null while
   /// active. Set *and* cleared by the transactional write path (AC-17 / F2).
   DateTimeColumn get finishedAt => dateTime().nullable()();
+
+  // ---- v2 (Habits + Reminders migration) ------------------------------------
+
+  /// Forward-compatible category hook (parent "Resolved Decisions"). Always
+  /// `null` this iteration — no `Categories` table yet; null = uncategorized.
+  /// Pre-added so the future category feature is a pure additive change.
+  IntColumn get categoryId => integer().nullable()();
+
+  /// Whether a daily "log your progress" reminder is scheduled for this book.
+  /// Declared `withDefault(false)` so the v1→v2 `ALTER TABLE ADD COLUMN`
+  /// backfills existing rows (a NOT NULL add without a default would fail on a
+  /// non-empty table — Eng A-4.2).
+  BoolColumn get reminderEnabled =>
+      boolean().withDefault(const Constant(false))();
+
+  /// The reminder fire time as canonical zero-padded 24-hour `HH:mm` local;
+  /// `null` whenever [reminderEnabled] is false.
+  TextColumn get reminderTime => text().nullable()();
+}
+
+/// One row per user-defined reading **goal** (a "habit"). There is **no**
+/// per-day check-in table — the daily ✓/✗ grid is *derived* from
+/// [ReadingEntries] via `HabitEngine.isMet` (parent decision: fully derived).
+///
+/// `type` is stored as TEXT (`'yesno' | 'count'`) — not an enum index — so the
+/// enum is rename-safe; the single mapping lives on `HabitType` in the domain.
+@DataClassName('HabitRow')
+class Habits extends Table {
+  /// Surrogate primary key.
+  IntColumn get id => integer().autoIncrement()();
+
+  /// Habit name (required, non-empty enforced at the form / cubit layer).
+  TextColumn get name => text()();
+
+  /// `'yesno'` (read anything) or `'count'` (read ≥ [targetPages]).
+  TextColumn get type => text()();
+
+  /// Daily page target — required (≥1) for `count`, `null` for `yesno`.
+  IntColumn get targetPages => integer().nullable()();
+
+  /// When the habit was created.
+  DateTimeColumn get createdAt => dateTime()();
+
+  /// Soft-archive instant; `null` while active. Archiving keeps history but
+  /// hides the habit from the active list (ACH-02).
+  DateTimeColumn get archivedAt => dateTime().nullable()();
+
+  /// Stable list ordering; defaults 0. Lower sorts first.
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+
+  /// Forward-compatible category hook (parent "Resolved Decisions"). Always
+  /// `null` this iteration; null = global/uncategorized.
+  IntColumn get categoryId => integer().nullable()();
 }
 
 /// One row per `(book, civil day)` — the dated reading events that drive every

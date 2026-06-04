@@ -34,24 +34,24 @@ void main() {
       );
     });
 
-    test('TC-DAO-OPEN-002 healthy file opens; schemaVersion == 1', () async {
+    test('TC-DAO-OPEN-002 healthy file opens; schemaVersion == 2', () async {
       final healthy = File(p.join(tempDir.path, 'healthy.sqlite'));
       final db = await AppDatabase.openFile(healthy);
       addTearDown(db.close);
-      expect(db.schemaVersion, 1);
+      expect(db.schemaVersion, 2);
       // The schema is live: a query against a table succeeds.
       expect(await db.bookDao.watchActiveBooks().first, isEmpty);
     });
   });
 
   group('migration / open invariants', () {
-    test('TC-DAO-MIG-001 fresh v1 DB: tables exist + FKs ON (no-op upgrade)',
+    test('TC-DAO-MIG-001 fresh v2 DB: tables exist + FKs ON (onCreate path)',
         () async {
       final db = newTestDatabase();
       addTearDown(db.close);
       // beforeOpen ran → foreign_keys ON.
       expect(await foreignKeysEnabled(db), isTrue);
-      // onCreate built both tables (queries do not throw).
+      // onCreate built all tables (queries do not throw).
       expect(await db.bookDao.watchActiveBooks().first, isEmpty);
       expect(
         await db.readingEntryDao
@@ -59,7 +59,8 @@ void main() {
             .first,
         isEmpty,
       );
-      expect(db.schemaVersion, 1);
+      expect(await db.habitDao.watchAllHabits().first, isEmpty);
+      expect(db.schemaVersion, 2);
     });
   });
 }

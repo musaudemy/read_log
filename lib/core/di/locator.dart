@@ -2,15 +2,24 @@ import 'package:get_it/get_it.dart';
 
 import '../database/app_database.dart';
 import '../database/daos/book_dao.dart';
+import '../database/daos/habit_dao.dart';
 import '../database/daos/reading_entry_dao.dart';
+import '../notifications/reminder_scheduler.dart';
 import '../../features/backup/data/backup_service.dart';
 import '../../features/backup/presentation/cubit/backup_cubit.dart';
 import '../../features/books/data/book_repository_impl.dart';
 import '../../features/books/domain/book.dart';
 import '../../features/books/domain/book_repository.dart';
 import '../../features/books/presentation/cubit/book_form_cubit.dart';
+import '../../features/books/presentation/cubit/book_reminder_cubit.dart';
 import '../../features/books/presentation/cubit/books_cubit.dart';
 import '../../features/books/presentation/cubit/progress_update_cubit.dart';
+import '../../features/habits/data/habit_repository_impl.dart';
+import '../../features/habits/domain/habit.dart';
+import '../../features/habits/domain/habit_repository.dart';
+import '../../features/habits/presentation/cubit/habit_detail_cubit.dart';
+import '../../features/habits/presentation/cubit/habit_form_cubit.dart';
+import '../../features/habits/presentation/cubit/habits_cubit.dart';
 import '../../features/statistics/data/statistics_repository_impl.dart';
 import '../../features/statistics/domain/statistics_repository.dart';
 import '../../features/statistics/presentation/cubit/statistics_cubit.dart';
@@ -44,12 +53,14 @@ Future<void> configureDependencies({
   AppDatabase? database,
   DateTime Function()? clock,
   MidnightScheduler? todayTotalScheduler,
+  ReminderScheduler? reminderScheduler,
 }) async {
   final db = database ?? await AppDatabase.open();
   registerDatabaseDependencies(
     db,
     clock: clock,
     todayTotalScheduler: todayTotalScheduler,
+    reminderScheduler: reminderScheduler,
   );
 }
 
@@ -58,25 +69,47 @@ Future<void> configureDependencies({
 /// Split out from [configureDependencies] so tests can register against an
 /// already-built in-memory database synchronously. See [configureDependencies]
 /// for [clock] / [todayTotalScheduler].
+///
+/// [reminderScheduler] is the per-book notification seam (SP-H4): production
+/// defaults to the real [LocalNotificationsReminderScheduler] (its `init` is run
+/// post-`runApp` in its OWN try/catch — never the DB path, ACH-16); tests inject
+/// a [NoopReminderScheduler] so no plugin/timezone channel is touched (mirrors
+/// the [todayTotalScheduler] seam so existing suites keep compiling). Registered
+/// with a `dispose` so the DB-recovery retry's `getIt.reset()` tears down its
+/// tap-callback (Eng A-7).
 void registerDatabaseDependencies(
   AppDatabase db, {
   DateTime Function()? clock,
   MidnightScheduler? todayTotalScheduler,
+  ReminderScheduler? reminderScheduler,
 }) {
   // One app-wide clock for every "today"-dependent collaborator (parent
   // contract: no hidden DateTime.now()). Production ⇒ the real wall clock.
   final nowFn = clock ?? DateTime.now;
   getIt
     ..registerSingleton<AppDatabase>(db)
+    ..registerSingleton<ReminderScheduler>(
+      reminderScheduler ?? LocalNotificationsReminderScheduler(clock: nowFn),
+      dispose: (scheduler) => scheduler.dispose(),
+    )
     ..registerLazySingleton<BookDao>(() => getIt<AppDatabase>().bookDao)
     ..registerLazySingleton<ReadingEntryDao>(
       () => getIt<AppDatabase>().readingEntryDao,
     )
+    ..registerLazySingleton<HabitDao>(() => getIt<AppDatabase>().habitDao)
     ..registerLazySingleton<BookRepository>(
       () => BookRepositoryImpl(
         getIt<AppDatabase>(),
         getIt<BookDao>(),
         getIt<ReadingEntryDao>(),
+        getIt<ReminderScheduler>(),
+      ),
+    )
+    ..registerLazySingleton<HabitRepository>(
+      () => HabitRepositoryImpl(
+        getIt<HabitDao>(),
+        getIt<ReadingEntryDao>(),
+        clock: nowFn,
       ),
     )
     ..registerLazySingleton<StatisticsRepository>(
@@ -94,6 +127,8 @@ void registerDatabaseDependencies(
         getIt<AppDatabase>(),
         getIt<BookDao>(),
         getIt<ReadingEntryDao>(),
+        getIt<HabitDao>(),
+        getIt<ReminderScheduler>(),
         clock: nowFn,
       ),
     )
@@ -118,6 +153,15 @@ void registerDatabaseDependencies(
         clock: nowFn,
       ),
     )
+    // The per-book reminder toggle (SP-H4): orchestrates permission → persist →
+    // schedule/cancel over the repo + the one ReminderScheduler seam.
+    ..registerFactoryParam<BookReminderCubit, Book, void>(
+      (book, _) => BookReminderCubit(
+        getIt<BookRepository>(),
+        getIt<ReminderScheduler>(),
+        book: book,
+      ),
+    )
     // ---- Statistics feature cubits ----------------------------------------
     // App-wide today-total headline: a LAZY SINGLETON so the app bar (SP-07,
     // via BlocProvider.value) and the stats screen share one instance and one
@@ -136,5 +180,38 @@ void registerDatabaseDependencies(
     // app-wide clock so its day/week/month range matches "today".
     ..registerFactory<StatisticsCubit>(
       () => StatisticsCubit(getIt<StatisticsRepository>(), clock: nowFn),
+    )
+    // ---- Habits feature cubits (factories — fresh per screen) -------------
+    // The Habits tab list. Takes the ReadingEntryDao directly so it owns the
+    // ONE shared per-day-totals subscription for the list window (P-1 — it
+    // applies each habit's isMet in-memory, not one DAO stream per tile). Uses
+    // the app-wide clock + the same next-midnight scheduler seam as
+    // TodayTotalCubit so the grid/streak roll at midnight without a duplicated
+    // Timer.
+    ..registerFactory<HabitsCubit>(
+      () => HabitsCubit(
+        getIt<HabitRepository>(),
+        getIt<ReadingEntryDao>(),
+        clock: nowFn,
+        scheduler: todayTotalScheduler ?? scheduleWithRealTimer,
+      ),
+    )
+    // `editing` is the habit being edited, or null for the add form.
+    ..registerFactoryParam<HabitFormCubit, Habit?, void>(
+      (editing, _) => HabitFormCubit(
+        getIt<HabitRepository>(),
+        editing: editing,
+        clock: nowFn,
+      ),
+    )
+    // The habit whose detail (grid + streaks) is shown. Same clock + midnight
+    // scheduler seam as the list so its window rolls at midnight too.
+    ..registerFactoryParam<HabitDetailCubit, Habit, void>(
+      (habit, _) => HabitDetailCubit(
+        getIt<HabitRepository>(),
+        habit,
+        clock: nowFn,
+        scheduler: todayTotalScheduler ?? scheduleWithRealTimer,
+      ),
     );
 }

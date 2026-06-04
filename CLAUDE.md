@@ -3,11 +3,15 @@
 > **ReadLog** is an offline-only, Android-first Flutter app for tracking daily
 > book-reading progress and statistics across multiple books. No backend, no
 > auth, single user; all data lives locally in SQLite (Drift). The headline
-> metric is **pages read today**, shown prominently in the home app bar.
+> metric is **pages read today**, shown prominently in the home app bar. It also
+> has **auto-derived reading habits** (uHabits-style ✓/✗ grid + streaks) and
+> optional **per-book daily reminders** (local notifications).
 
 This file is the living guide for the codebase. Deep detail lives in `docs/`
-(start at [`docs/INDEX.md`](docs/INDEX.md)); the full plan + acceptance matrix is
-in `plans/2026-06-01/readlog-mvp.md`.
+(start at [`docs/INDEX.md`](docs/INDEX.md)). The MVP plan + acceptance matrix is
+in `plans/2026-06-01/readlog-mvp.md`; the **Habits + Reminders** feature is in
+`plans/2026-06-04/habits-feature.md`. Open/deferred work is in
+[`TODOS.md`](TODOS.md).
 
 ---
 
@@ -38,8 +42,9 @@ fvm flutter build apk --debug                                # Android debug bui
 
 > **`build_runner` is required after a clean clone** (and after changing any Drift
 > table/DAO) — it generates `app_database.g.dart`, `book_dao.g.dart`,
-> `reading_entry_dao.g.dart`. These generated files **are committed**; never
-> hand-edit them — regenerate with the `build_runner` command above.
+> `reading_entry_dao.g.dart`, `habit_dao.g.dart`. These generated files **are
+> committed**; never hand-edit them — regenerate with the `build_runner` command
+> above.
 
 ---
 
@@ -53,9 +58,10 @@ fvm flutter build apk --debug                                # Android debug bui
 | Navigation | `go_router` 15.x (`lib/app/router.dart`) |
 | Local DB | `drift` **2.29.0** (+ `drift_dev` 2.29.0) on SQLite, `sqlite3_flutter_libs`, `path_provider`, `path` |
 | Charts | `fl_chart` **0.69.2** (isolated behind `PeriodBarChart`) |
+| Notifications | `flutter_local_notifications` **20.1.0** + `timezone` **0.10.1** + `flutter_timezone` **5.1.0** — per-book reminders, all behind `ReminderScheduler` (`core/notifications/`) |
 | Value objects | `Equatable` (no codegen) |
 | Dates | civil-date helpers in `core/utils/date_x.dart`; stored as ISO `yyyy-MM-dd` **TEXT** (`intl` available for display) |
-| Backup | JSON export/import (`share_plus`, `file_picker`) |
+| Backup | JSON export/import (`share_plus`, `file_picker`) — **envelope v2** (reads v1) |
 | Lints | `flutter_lints` 4.x + strict rules in `analysis_options.yaml` |
 
 ### Pinned-version rationale (see `pubspec.yaml` comments — do not bump blindly)
@@ -79,37 +85,61 @@ imports). Dependency direction: `presentation → domain ← data → core`.
 ```
 lib/
   main.dart                       # bootstrap: configureDependencies → runApp;
-                                  #   guards DatabaseOpenException → recovery screen
+                                  #   guards DatabaseOpenException → recovery screen.
+                                  #   Cold-start notification deep-link (resolveInitialLocation)
+                                  #   + armReminders post-runApp in its OWN try/catch (init isolation)
   app/
     app.dart                      # ReadLogApp = MaterialApp.router (light/dark, system)
-    router.dart                   # go_router routes (incl. /settings, 404 fallback)
-    home_shell.dart               # Scaffold + NavigationBar(Books/Stats) over IndexedStack
+    router.dart                   # go_router routes (+ /habit/*, /settings, /not-found, 404 fallback)
+    home_shell.dart               # Scaffold + NavigationBar(Books | Habits | Stats) over IndexedStack
     not_found_page.dart           # 404
     db_recovery_screen.dart       # AC-18 recovery UI ("Try again")
     widgets/                      # today_total_app_bar (headline), settings_action
   core/
-    di/locator.dart               # get_it registrations (DB, DAOs, repos, cubits) + clock seam
-    database/                     # Drift: AppDatabase, tables, DAOs, migration, DatabaseOpenException
+    di/locator.dart               # get_it registrations (DB, DAOs, repos, cubits) + clock + scheduler seams
+    database/                     # Drift: AppDatabase (schemaVersion 2), tables, DAOs (+ habit_dao),
+                                  #   migration (v1→v2), DatabaseOpenException
+    notifications/                # ReminderScheduler seam (NEW shared infra)
+      reminder_scheduler.dart     #   interface + LocalNotificationsReminderScheduler + NoopReminderScheduler;
+                                  #   wraps flutter_local_notifications + timezone (init, perm, schedule,
+                                  #   cancel, rescheduleAll, dispose). idForBook = stable id; payload /book/:id
+      reminder_book.dart          #   minimal ReminderBook value type (keeps core/notifications book-agnostic)
     progress/                     # ProgressEngine (PURE) + ReadingEntry        ← shared, no Flutter/Drift
-    utils/                        # DateRange/Period, date_x (civilDate), Result, failures  ← shared
+    utils/                        # DateRange/Period, date_x (civilDate), Result, failures,
+                                  #   zero_fill (shared sparse-rows→grid), hhmm (shared HH:mm validator)  ← shared
     theme/                        # M3 tokens, light/dark ThemeData, typography, spacing
     widgets/                      # StatTile, EmptyState, AppTextField, ProgressBar, StreakChip, confirmDestructive()
-    backup/backup_model.dart      # versioned JSON envelope + DTOs (pure)
+    backup/backup_model.dart      # versioned JSON envelope v2 (reads v1) + DTOs incl. BackupHabit (pure)
   features/
     books/
-      domain/                     # Book entity, BookReadingEntry, BookRepository (interface)
-      data/                       # BookRepositoryImpl — transactional write path (the core algorithm)
-      presentation/{cubit,pages,widgets}   # BooksCubit, BookFormCubit, ProgressUpdateCubit
+      domain/                     # Book entity (+ reminderEnabled/reminderTime), BookRepository (interface)
+      data/                       # BookRepositoryImpl — transactional write path + setReminder + cancel-on-delete
+      presentation/{cubit,pages,widgets}   # BooksCubit, BookFormCubit, ProgressUpdateCubit, BookReminderCubit,
+                                  #   reminder_field (Daily-reminder switch + time picker, "around HH:mm")
+    habits/                       # NEW feature — auto-derived reading goals + uHabits-style grid
+      domain/                     # Habit entity, HabitType {yesno,count} (single fromStorage/toStorage),
+                                  #   HabitEngine (PURE: isMet, bestStreak), HabitDay, HabitRepository (iface)
+      data/habit_repository_impl  #   CRUD + derived grid/streak (reuses ReadingEntryDao + ProgressEngine + HabitEngine)
+      presentation/{cubit,pages,widgets}   # HabitsCubit, HabitFormCubit, HabitDetailCubit;
+                                  #   HabitsPage/HabitDetailPage/HabitFormPage; HabitTile, HabitHistoryGrid, HabitDayCell
     statistics/
       domain/                     # StatisticsRepository (+ DayPages/BookPages)
-      data/                       # StatisticsRepositoryImpl — aggregation, zero-fill, streak
+      data/                       # StatisticsRepositoryImpl — aggregation, zero-fill (shared helper), streak
       presentation/{cubit,pages,widgets}   # TodayTotalCubit (app-wide), StatisticsCubit, charts, breakdown
     backup/
-      data/backup_service.dart    # export/import (recompute on import)
+      data/backup_service.dart    # export/import (recompute on import); habits inserted raw; reschedule post-commit
       presentation/{cubit,settings_page.dart}
-test/                             # mirrors lib/ (unit + bloc + widget); e2e/golden_flow_test.dart
+test/                             # mirrors lib/ (unit + bloc + widget); e2e/{golden_flow,habits_flow}_test.dart
 integration_test/app_test.dart    # device-grade end-to-end golden flow (TC-INT-001)
 ```
+
+### Drift tables (schema v2)
+
+| Table | Purpose | v2 additions |
+|-------|---------|--------------|
+| `Books` → `BookRow` | one row per tracked book | `+ reminderEnabled` (bool, default false), `+ reminderTime` (`HH:mm` TEXT, null), `+ categoryId` (INT null — inert hook) |
+| `ReadingEntries` → `ReadingEntryRow` | one row per `(book, civil day)` — drives every stat **and** habit grid | unchanged |
+| `Habits` → `HabitRow` *(NEW)* | one row per reading **goal** definition. **No per-day check-in** — the ✓/✗ grid is derived from `ReadingEntries` | id, name, `type` TEXT (`'yesno'｜'count'`), `targetPages` INT null, createdAt, `archivedAt` null (soft-archive), `sortOrder`, `categoryId` INT null (inert hook) |
 
 ---
 
@@ -192,52 +222,159 @@ counted; today is always the max date, so no later row needs recomputation
 
 ---
 
-## Adding a Drift migration
+## How a reading habit is evaluated
 
-The DB ships at `schemaVersion 1` with an empty `onUpgrade` skeleton
-(`lib/core/database/app_database.dart`). To evolve the schema:
+Habits are **reading-only and auto-derived** — there is *no* per-day check-in to
+store or tap. A habit is just a goal definition (`Habit`: name, type, target). Its
+daily ✓/✗ comes from the **global per-day total pages** (Σ across *all* books — two
+books both count) the rest of the app already computes.
 
-1. Edit `core/database/tables.dart` (add column/table/index).
-2. **Bump `schemaVersion`** in `AppDatabase` (e.g. `1 → 2`).
-3. Add the stepwise change in `MigrationStrategy.onUpgrade(m, from, to)` (guard by
-   `from`); keep `beforeOpen`'s `PRAGMA foreign_keys = ON`.
-4. Regenerate: `fvm dart run build_runner build --delete-conflicting-outputs`.
-5. Add a migration test opening a prior-version DB.
+```
+For habit H and civil day D:
+  dayTotal(D) = Σ pagesRead where date = D            (ReadingEntryDao.watchSumByDateInRange)
+  met(H, D)   = H.type == yesno ? dayTotal(D) > 0
+                                : dayTotal(D) >= H.targetPages   ← HabitEngine.isMet (THE one rule)
 
-## Backup format (JSON)
+  grid          = [ HabitDay(D, met, isToday) for D in daysIn(range) ]   (zero-filled, DST-safe)
+  currentStreak = ProgressEngine.currentStreak(metDates, today)          ← REUSE (over MET-days)
+  bestStreak    = HabitEngine.bestStreak(metDates)                       (longest consecutive run)
+```
 
-Versioned envelope `{ schemaVersion, exportedAt, books[], readingEntries[] }`
-(`core/backup/backup_model.dart`). Export writes all rows (including derived
-`currentPage`/`finishedAt`/`pagesRead`) for a human-readable, lossless file.
-**Import (`replace` only, MVP) recomputes** `pagesRead`/`currentPage`/`finishedAt`
-from the raw `endPage` sequences via `ProgressEngine` — the file's derived values
-are *not trusted* — inside **one transaction** (wipe + reinsert; rolls back on
-failure). An unknown `schemaVersion` is rejected with `BackupVersionException`
-before any mutation.
+Four non-obvious rules a future maintainer must **not** "fix":
+
+1. **"Met" is defined exactly once** — `HabitEngine.isMet` (`features/habits/domain/`).
+   It is pure (no Flutter/Drift, no `DateTime.now()`). A `count` habit with a null
+   target throws rather than counting as met. Enforced by a grep test (one `isMet`).
+2. **The streak is fed MET-days, not entry-days** — `currentStreak`/`bestStreak`
+   take `grid.where((d) => d.met)`, never `distinctEntryDates`. Feeding raw entry
+   dates would over-count a `count` habit (reading 10/day under a 50/day target is a
+   ✗, streak 0). `HabitEngine` deliberately does **not** redefine `currentStreak` —
+   it reuses `ProgressEngine.currentStreak` (the single streak definition).
+3. **Today is tri-state — never ✗** (`HabitDay.isToday`): met → ✓; today-not-yet-met
+   → **neutral** (the day hasn't passed); past-miss → ✗. The today cell and the
+   streak read the *same* `met(today)` boolean (the repo builds the grid once), so
+   they can never disagree.
+4. **Habit grids reuse the midnight-rollover seam** — `HabitsCubit`/`HabitDetailCubit`
+   re-anchor "today" on `AppLifecycleState.resumed` **and** the shared
+   `MidnightScheduler` timer that `TodayTotalCubit` uses (no duplicated `Timer`), so
+   an open app rolls the grid/streak over at midnight.
+
+A newly-created habit shows **retroactive** history immediately (its grid is derived
+from past reading — no backfill). Editing a `count` target **re-evaluates the whole
+history** by design (a `confirmDestructive(...)` warns; versioning is a TODO).
+Discoverability: an "Auto-tracked from your reading" subtitle + an "X pages to go
+today" nudge that routes to the **Books** tab. Full ASCII derivation in
+[`docs/architecture.md`](docs/architecture.md).
 
 ---
 
-## Out of scope (MVP)
+## Reminders (per-book local notifications)
 
-Backend / sync / auth · multi-device · reading goals/targets · reminders /
-notifications · ebook/PDF reading · tags/genres/shelves · social · **backdated
-logging UI** (schema is ready, but needs a forward cross-day `pagesRead` recompute
-— TODO-1) · **"merge" import** (only "replace" ships). **Web is unsupported** —
-Drift's native SQLite needs `dart:ffi`, so the target is Android (`flutter build apk`).
+Optional **one daily reminder per book** (`Books.reminderEnabled` / `reminderTime`
+as `HH:mm` local). Every plugin call lives behind **`ReminderScheduler`**
+(`core/notifications/reminder_scheduler.dart`) — the single seam (real
+`LocalNotificationsReminderScheduler` + `NoopReminderScheduler` for tests/degrade),
+mirroring the `MidnightScheduler` pattern.
 
-Filed TODOs (see plan): TODO-1 backdated logging; TODO-2 "pages left · ETA at
-current pace"; TODO-3 personal-best day + long-press quick-add sheet.
+- **Inexact by design** — `AndroidScheduleMode.inexactAllowWhileIdle`, so it needs
+  **no** `SCHEDULE_EXACT_ALARM`/`USE_EXACT_ALARM` permission. The UI copy says
+  **"around HH:mm"** — inexact timing is *intended*, do not "fix" it to exact.
+- **Tap → `/book/:id`** — payload routing works **warm** (tap handler wired in
+  `init`) and **cold** (`main.dart` reads `getNotificationAppLaunchDetails()` →
+  `resolveInitialLocation`; a since-deleted book resolves to `/not-found`, no crash).
+- **Reschedule** — app-start `rescheduleAll` (enabled-only, from the DB) is the
+  source of truth; a `BOOT_COMPLETED` receiver is best-effort. Stable id from
+  `bookId`, so reschedules overwrite (no duplicates); deleting a book cancels it.
+- **Init isolation** — scheduler init runs **post-`runApp`, fire-and-forget, in its
+  OWN try/catch** (`armReminders`), *never* inside the `DatabaseOpenException` path:
+  a timezone/plugin hiccup must NOT route the user to the DB-recovery screen.
+- **Permission** — Android 13+ `POST_NOTIFICATIONS` requested on first enable;
+  denial degrades (toggle stays off + "open settings" hint), never crashes.
+
+---
+
+## Adding a Drift migration
+
+The DB is at **`schemaVersion 2`** (`lib/core/database/app_database.dart`). The
+**v1→v2** migration is already done (additive: it `createTable(habits)` and
+`addColumn`s `Books.categoryId` / `reminderEnabled` / `reminderTime`, guarded by
+`if (from < 2)`; `reminderEnabled` carries a column default so the `ALTER TABLE ADD
+COLUMN` backfills existing rows). It is proved non-destructive by a hand-rolled v1
+fixture test (`test/helpers/v1_schema.dart` + `app_database_migration_test.dart`,
+TC-HMIG-001). To evolve the schema **further** (the next step is `2 → 3`):
+
+1. Edit `core/database/tables.dart` (add column/table/index).
+2. **Bump `schemaVersion`** in `AppDatabase` (`2 → 3`).
+3. Add a new `if (from < 3) { … }` step in `MigrationStrategy.onUpgrade(m, from,
+   to)` (leave the `from < 2` step intact); keep `beforeOpen`'s
+   `PRAGMA foreign_keys = ON`. A NOT NULL column added to a non-empty table needs a
+   `withDefault(...)` (see `reminderEnabled`).
+4. Regenerate: `fvm dart run build_runner build --delete-conflicting-outputs`.
+5. Add a migration test opening a prior-version DB (follow the v1-fixture pattern in
+   `test/helpers/v1_schema.dart` — Drift's `SchemaVerifier` infra is deferred).
+
+## Backup format (JSON) — envelope v2 (reads v1)
+
+Versioned envelope `{ schemaVersion: 2, exportedAt, books[], readingEntries[],
+habits[] }` (`core/backup/backup_model.dart`). `books[]` carry the reminder fields
+(`reminderEnabled`/`reminderTime`, normalized to off/null when disabled) +
+`categoryId`; `habits[]` carry the full goal definition + `categoryId`. Export
+writes all rows (including derived `currentPage`/`finishedAt`/`pagesRead`) for a
+human-readable, lossless file.
+
+**Import (`replace` only) recomputes** `pagesRead`/`currentPage`/`finishedAt` from
+the raw `endPage` sequences via `ProgressEngine` — the file's derived values are
+*not trusted* — inside **one transaction** (wipe + reinsert; rolls back on failure).
+**Habits are inserted raw** (they have no derived fields — a habit's visible ✓/✗
+state re-derives from the recomputed `ReadingEntries`). After the transaction
+commits, `ReminderScheduler.rescheduleAll` re-arms the restored reminders (a
+scheduler failure is swallowed so the committed restore still stands).
+
+- **Backward read:** the reader accepts versions **1 and 2** and rejects only `> 2`
+  with `BackupVersionException` (before any mutation). A **v1 file** imports cleanly
+  → `habits: []`, reminders off, `categoryId` null.
+- Parsing stays **strict** — a missing/mistyped required field, a bad habit `type`,
+  a malformed `HH:mm`, or `count` target < 1 throws `FormatException` (surfaced as a
+  typed `BackupFailure`) rather than silently corrupting history.
+- `HabitType.fromStorage`/`toStorage` (one mapping) and the single `isValidHhmm`
+  validator are reused by the DTOs — no second parser.
+
+---
+
+## Out of scope
+
+Backend / sync / auth · multi-device · ebook/PDF reading · tags/genres/shelves ·
+social · **backdated logging UI** (schema is ready, but needs a forward cross-day
+`pagesRead` recompute) · **"merge" import** (only "replace" ships). **Web is
+unsupported** — Drift's native SQLite needs `dart:ffi`, so the target is Android
+(`flutter build apk`).
+
+> **No longer out of scope** (shipped 2026-06-04): reading **habits**/goals and
+> per-book **reminders/notifications**.
+
+**Category hook (deferred feature):** nullable `Books.categoryId` /
+`Habits.categoryId` columns + backup fields already landed (always `null`), and the
+habit read-path takes an inert `categoryId` param. The category *feature* (a
+`Categories` table + category-scoped habits) is **deferred** — it is now a pure
+**additive** change with no schema/backup bump. Do not remove the unused columns.
+
+All open/deferred work — including the migrated MVP items (backdated logging; "pages
+left · ETA"; personal-best day) — is tracked in [`TODOS.md`](TODOS.md).
 
 ---
 
 ## Status
 
-301 tests green · `flutter analyze` 0 issues · `dart format` idempotent ·
-`ProgressEngine` + `date_range` coverage 100% · **QA health score 96/100 → SHIP**
-(`plans/2026-06-01/qa-report.md`). One medium DI clock-seam gap was found and fixed
-in QA; one low transient dual-list UX nit is documented (no action). `flutter build
-apk --debug` is the canonical device build — see the devops notes below for the
-toolchain history.
+**Habits + Reminders shipped (2026-06-04).** **522 tests green** · `flutter analyze`
+0 issues · `dart format` idempotent · `ProgressEngine` + `date_range` + `HabitEngine`
+coverage 100% · **QA health score 97/100 → SHIP** (`plans/2026-06-04/qa-report.md`).
+0 defects found this pass; the only open items are the **device-only reminder
+checklist** (fire / warm+cold tap / reboot / permission-denial / init-isolation) and
+a **visual light/dark eyeball** of the Habits tab — both inherent CI limitations, not
+bugs. Schema is at **v2** (migration v1→v2 fixture-verified); backup envelope **v2**
+(reads v1). MVP baseline was 301 green / QA 96 (`plans/2026-06-01/qa-report.md`).
+`flutter build apk --debug` is the canonical device build — see the devops notes
+below for the toolchain history.
 
 ---
 

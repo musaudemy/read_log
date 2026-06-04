@@ -50,6 +50,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:read_log/core/database/app_database.dart';
 import 'package:read_log/core/di/locator.dart';
+import 'package:read_log/core/notifications/reminder_scheduler.dart';
 import 'package:read_log/core/utils/date_range.dart';
 import 'package:read_log/features/backup/data/backup_service.dart';
 import 'package:read_log/features/books/domain/book_repository.dart';
@@ -87,6 +88,9 @@ void main() {
       database,
       clock: clock,
       todayTotalScheduler: noopMidnightScheduler,
+      // Inert reminder seam: the production graph would otherwise build the real
+      // plugin-backed scheduler; the golden flow exercises no notifications.
+      reminderScheduler: const NoopReminderScheduler(),
     );
   }
 

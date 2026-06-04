@@ -115,12 +115,15 @@ void main() {
           'exportedAt',
           'books',
           'readingEntries',
+          // v2 adds the habits list to the envelope (SP-H5).
+          'habits',
         }),
       );
       expect(json['schemaVersion'], kBackupSchemaVersion);
-      expect(json['schemaVersion'], 1);
+      expect(json['schemaVersion'], 2);
       expect(json['books'], isA<List<dynamic>>());
       expect(json['readingEntries'], isA<List<dynamic>>());
+      expect(json['habits'], isA<List<dynamic>>());
     });
 
     test('export() stamps the current schema version', () {
@@ -159,8 +162,9 @@ void main() {
 
     test('version is checked before rows are parsed (bad rows ignored)', () {
       // Rows are intentionally malformed; the version guard must fire first so
-      // no FormatException leaks (TC-BAK-003 precedence).
-      const json = '{"schemaVersion":2,"exportedAt":'
+      // no FormatException leaks (TC-BAK-003 precedence). Uses v3 — an
+      // UNreadable version now that v2 is the readable ceiling (SP-H5).
+      const json = '{"schemaVersion":3,"exportedAt":'
           '"2026-06-01T09:00:00.000Z","books":[{"garbage":true}],'
           '"readingEntries":"not-a-list"}';
       expect(

@@ -3,14 +3,17 @@ import '../../../core/database/daos/reading_entry_dao.dart';
 import '../../../core/progress/progress_engine.dart';
 import '../../../core/utils/date_range.dart';
 import '../../../core/utils/date_x.dart';
+import '../../../core/utils/zero_fill.dart';
 import '../domain/statistics_repository.dart';
 
 /// Drift-backed [StatisticsRepository].
 ///
 /// Keeps SQL aggregation in [ReadingEntryDao] and pure math
 /// (`pagesReadForDay`, `currentStreak`) in `ProgressEngine`. Here we only map
-/// ISO date strings ↔ civil dates, zero-fill the series via
-/// `DateRange.daysIn`, and join per-book sums to titles.
+/// ISO date strings ↔ civil dates, zero-fill the series via the shared
+/// [zeroFillByDate] helper (the single `sparse rows → byDate → daysIn` skeleton,
+/// also used by `HabitRepositoryImpl.watchHistory`), and join per-book sums to
+/// titles.
 class StatisticsRepositoryImpl implements StatisticsRepository {
   StatisticsRepositoryImpl(this._bookDao, this._entryDao);
 
@@ -42,12 +45,11 @@ class StatisticsRepositoryImpl implements StatisticsRepository {
       civilDate(range.start),
       civilDate(range.endInclusive),
     );
-    // Index the sparse DAO result by ISO date for O(1) zero-fill lookup.
-    final byDate = {for (final row in rows) row.date: row.pages};
-    // Zero-fill every civil day in the range so the chart axis is continuous.
+    // Zero-fill every civil day in the range (shared skeleton) so the chart
+    // axis is continuous, then map to the statistics domain type.
     return [
-      for (final day in DateRange.daysIn(range))
-        DayPages(day, byDate[civilDate(day)] ?? 0),
+      for (final point in zeroFillByDate(rows, range))
+        DayPages(point.date, point.pages),
     ];
   }
 

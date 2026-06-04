@@ -7,6 +7,7 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:read_log/core/database/app_database.dart';
 import 'package:read_log/core/database/daos/book_dao.dart';
+import 'package:read_log/core/database/daos/habit_dao.dart';
 
 /// Builds a fresh in-memory [AppDatabase]. Caller closes it in `tearDown`.
 ///
@@ -44,5 +45,27 @@ Future<int> seedBook(
         startPage: Value(startPage),
         currentPage: Value(currentPage ?? startPage),
         createdAt: createdAt ?? DateTime(2026, 6, 1),
+      ),
+    );
+
+/// Inserts a habit with sensible defaults and returns its id. Mirrors the
+/// canonical habit fixtures (test-specs §1.6) for the data-layer suite.
+Future<int> seedHabit(
+  HabitDao dao, {
+  String name = 'Read 50 pages a day',
+  String type = 'count',
+  int? targetPages = 50,
+  int sortOrder = 0,
+  DateTime? createdAt,
+  DateTime? archivedAt,
+}) =>
+    dao.insertHabit(
+      HabitsCompanion.insert(
+        name: name,
+        type: type,
+        targetPages: Value(targetPages),
+        sortOrder: Value(sortOrder),
+        createdAt: createdAt ?? DateTime(2026, 6, 1),
+        archivedAt: Value(archivedAt),
       ),
     );

@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.5.2
@@ -58,6 +58,9 @@ dependencies:
   intl: ^0.20.2
   share_plus: ^12.0.2
   file_picker: ^11.0.2
+  flutter_local_notifications: ^20.1.0
+  timezone: ^0.10.1
+  flutter_timezone: ^5.1.0
 
 dev_dependencies:
   flutter_test:
@@ -77,6 +80,11 @@ dev_dependencies:
   build_runner: ^2.4.13
   bloc_test: ^10.0.0
   mocktail: ^1.0.5
+  # Raw SQLite (already pulled transitively by drift; pinned to the locked
+  # version so resolution is unchanged). Used ONLY by the migration-test helper
+  # `test/helpers/v1_schema.dart` to hand-build a schemaVersion-1 fixture DB
+  # outside Drift's open/migration machinery (TC-HMIG-001 / ACH-18).
+  sqlite3: 2.9.4
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

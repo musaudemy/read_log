@@ -10,6 +10,7 @@ import '../../domain/book_reading_entry.dart';
 import '../../domain/book_repository.dart';
 import '../cubit/progress_update_cubit.dart';
 import '../widgets/progress_editor.dart';
+import '../widgets/reminder_field.dart';
 
 /// The book-detail screen: a header, big progress, the [ProgressEditor], the
 /// book's recent reading entries, and edit / delete actions.
@@ -125,6 +126,9 @@ class BookDetailView extends StatelessWidget {
                 );
               },
             ),
+            const SizedBox(height: AppSpacing.xl),
+            const Divider(),
+            ReminderField(book: book),
             const SizedBox(height: AppSpacing.xxl),
             const _RecentEntries(),
           ],

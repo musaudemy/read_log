@@ -1,4 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- SP-H4 per-book reminders (local notifications). POST_NOTIFICATIONS is
+         the Android 13+ runtime permission requested on first enable; we use
+         INEXACT scheduling so NO SCHEDULE_EXACT_ALARM / USE_EXACT_ALARM is
+         declared (Dec 2 / Eng A-5.1). RECEIVE_BOOT_COMPLETED lets the plugin's
+         boot receiver re-arm reminders after a reboot (best-effort; app-start
+         rescheduleAll is the source of truth). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application
         android:label="ReadLog"
         android:name="${applicationName}"
@@ -25,6 +33,29 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- SP-H4 — flutter_local_notifications scheduled-notification receivers.
+             ScheduledNotificationReceiver fires the daily reminder at its time;
+             ScheduledNotificationBootReceiver re-arms scheduled reminders after a
+             reboot / app update (best-effort; app-start rescheduleAll is the
+             source of truth). Both exported=false (internal broadcasts only). -->
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+        <!-- Default notification icon for the plugin: the launcher icon (also set
+             via AndroidInitializationSettings in ReminderScheduler.init). -->
+        <meta-data
+            android:name="com.dexterous.flutterlocalnotifications.default_notification_icon"
+            android:resource="@mipmap/ic_launcher" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

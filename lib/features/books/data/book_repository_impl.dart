@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/daos/book_dao.dart';
 import '../../../core/database/daos/reading_entry_dao.dart';
+import '../../../core/notifications/reminder_scheduler.dart';
 import '../../../core/progress/progress_engine.dart';
 import '../../../core/utils/date_x.dart';
 import '../../../core/utils/failures.dart';
@@ -21,11 +22,20 @@ import '../domain/book_repository.dart';
 /// the app is killed mid-write (AC-17 / F1). Pure math is delegated to
 /// `ProgressEngine` (single source of truth — AC-NF5).
 class BookRepositoryImpl implements BookRepository {
-  BookRepositoryImpl(this._db, this._bookDao, this._entryDao);
+  BookRepositoryImpl(
+    this._db,
+    this._bookDao,
+    this._entryDao,
+    this._reminderScheduler,
+  );
 
   final AppDatabase _db;
   final BookDao _bookDao;
   final ReadingEntryDao _entryDao;
+
+  /// The reminder seam (SP-H4): deleting a book cancels its OS reminder so a
+  /// stale notification can never deep-link to a removed book (R-4).
+  final ReminderScheduler _reminderScheduler;
 
   // ---- Reads (reactive) -----------------------------------------------------
 
@@ -45,6 +55,20 @@ class BookRepositoryImpl implements BookRepository {
   Future<Book?> getBook(int id) async {
     final row = await _bookDao.getById(id);
     return row == null ? null : _toDomain(row);
+  }
+
+  @override
+  Future<List<ReminderBook>> getAllReminderBooks() async {
+    final rows = await _bookDao.getAllBooks();
+    return [
+      for (final row in rows)
+        ReminderBook(
+          id: row.id,
+          title: row.title,
+          reminderEnabled: row.reminderEnabled,
+          reminderTime: row.reminderTime,
+        ),
+    ];
   }
 
   @override
@@ -106,6 +130,33 @@ class BookRepositoryImpl implements BookRepository {
   Future<Result<void>> deleteBook(int id) async {
     try {
       await _bookDao.deleteBook(id);
+      // Cancel-on-delete (R-4): drop any scheduled reminder so it can't fire and
+      // deep-link to a book that no longer exists. Idempotent — safe even if the
+      // book had no reminder. Done after the row is gone so a delete failure
+      // leaves the (still-valid) reminder intact.
+      await _reminderScheduler.cancelBookReminder(id);
+      return const Result.success(null);
+    } catch (error) {
+      return Result.failure(DatabaseFailure.from(error));
+    }
+  }
+
+  @override
+  Future<Result<void>> setReminder(
+    int bookId, {
+    required bool enabled,
+    String? time,
+  }) async {
+    try {
+      // Enabling stores the chosen HH:mm; disabling clears the time so the two
+      // columns never disagree (mirrors the finishedAt set/clear discipline).
+      await _bookDao.updateById(
+        bookId,
+        BooksCompanion(
+          reminderEnabled: Value(enabled),
+          reminderTime: Value(enabled ? time : null),
+        ),
+      );
       return const Result.success(null);
     } catch (error) {
       return Result.failure(DatabaseFailure.from(error));
@@ -199,6 +250,8 @@ class BookRepositoryImpl implements BookRepository {
         currentPage: row.currentPage,
         createdAt: row.createdAt,
         finishedAt: row.finishedAt,
+        reminderEnabled: row.reminderEnabled,
+        reminderTime: row.reminderTime,
       );
 
   BookReadingEntry _entryToDomain(ReadingEntryRow row) => BookReadingEntry(

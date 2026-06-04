@@ -11,6 +11,8 @@ android {
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        // Required by flutter_local_notifications (it uses Java 8+ time APIs).
+        coreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
     }
@@ -41,4 +43,10 @@ android {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Core library desugaring runtime — required by flutter_local_notifications.
+    // Version per the plugin's README; compatible with AGP 8.6.1.
+    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"
 }

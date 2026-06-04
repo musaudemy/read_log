@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import '../../features/habits/domain/habit.dart';
 import '../utils/date_x.dart';
+import '../utils/hhmm.dart';
 
 /// Versioned JSON backup envelope + raw row DTOs for ReadLog's export/import.
 ///
@@ -21,9 +23,28 @@ import '../utils/date_x.dart';
 ///  * Parsing is strict: a missing/typed-wrong required field throws
 ///    [FormatException] (surfaced by the service as a typed failure — TC-BAK-004)
 ///    rather than silently coercing to a default that would corrupt history.
+///
+/// ## v2 (Habits + Reminders — SP-H5 / ACH-10)
+/// The envelope is **v2**: it adds a top-level [BackupModel.habits] list
+/// ([BackupHabit] DTOs) and three per-book fields ([BackupBook.reminderEnabled],
+/// [BackupBook.reminderTime], [BackupBook.categoryId]); [BackupHabit] likewise
+/// carries a nullable `categoryId` (the forward category hook — always `null`
+/// this iteration). Reads are **backward-compatible**: a **v1** file (no
+/// `habits` key, books without reminder/category fields) imports cleanly —
+/// `habits` becomes `[]`, reminders default off and `categoryId` null (via
+/// `orDefault: null`). Only a version **> [kBackupSchemaVersion]** is rejected
+/// (TC-HBAK-003/004/005). The habit `type` reuses the single
+/// [HabitType.fromStorage] mapping and `reminderTime` the single [isValidHhmm]
+/// validator — no second parser (Eng Q-3/Q-4).
 
 /// The current backup schema version written by [BackupModel.toJson].
-const int kBackupSchemaVersion = 1;
+const int kBackupSchemaVersion = 2;
+
+/// The oldest schema version this build can still **read** (import). Versions
+/// in `[_kMinReadableVersion, kBackupSchemaVersion]` are accepted; a higher
+/// version is refused with [BackupVersionException] (forward files can't be
+/// trusted), an older-than-min one likewise (none exists below v1).
+const int _kMinReadableVersion = 1;
 
 /// Thrown when an imported backup's `schemaVersion` is not one this build can
 /// read. The import is refused **before any DB mutation** (TC-BAK-003 /
@@ -35,8 +56,8 @@ class BackupVersionException implements Exception {
   final int foundVersion;
 
   /// A short, user-facing explanation (the cubit shows this directly).
-  String get message => 'This backup was made by a different app version '
-      '(format v$foundVersion, this app reads v$kBackupSchemaVersion). '
+  String get message => 'This backup was made by a newer app version '
+      '(format v$foundVersion, this app reads up to v$kBackupSchemaVersion). '
       'It cannot be imported.';
 
   @override
@@ -48,6 +69,12 @@ class BackupVersionException implements Exception {
 /// `currentPage` / `finishedAt` are **derived** fields included for a lossless
 /// round-trip; the import recomputes them from the entry `endPage`s rather than
 /// trusting these values (TC-BAK-SVC-001).
+///
+/// v2 adds the per-book reminder settings ([reminderEnabled] / [reminderTime])
+/// and the forward category hook ([categoryId]). All three are **back-readable**:
+/// a v1 file omits them, so they default to off / null (TC-HBAK-005/007). When
+/// [reminderEnabled] is false the [reminderTime] is normalized to `null` so the
+/// two never disagree (mirrors the DB write discipline).
 class BackupBook {
   const BackupBook({
     required this.id,
@@ -58,22 +85,37 @@ class BackupBook {
     required this.currentPage,
     required this.createdAt,
     required this.finishedAt,
+    this.reminderEnabled = false,
+    this.reminderTime,
+    this.categoryId,
   });
 
   /// Parses a [BackupBook] from a decoded JSON map. Throws [FormatException] on
   /// a missing/typed-wrong required field.
-  factory BackupBook.fromJson(Map<String, dynamic> json) => BackupBook(
-        id: _readInt(json, 'id'),
-        title: _readString(json, 'title'),
-        // author defaults to '' to mirror the DB default and tolerate older
-        // hand-edited files; it is non-derived so trusting it is fine.
-        author: _readString(json, 'author', orDefault: ''),
-        totalPages: _readInt(json, 'totalPages'),
-        startPage: _readInt(json, 'startPage', orDefault: 0),
-        currentPage: _readInt(json, 'currentPage', orDefault: 0),
-        createdAt: _readDateTime(json, 'createdAt'),
-        finishedAt: _readDateTimeOrNull(json, 'finishedAt'),
-      );
+  factory BackupBook.fromJson(Map<String, dynamic> json) {
+    final reminderEnabled =
+        _readBool(json, 'reminderEnabled', orDefault: false);
+    // Read the time strictly (a present bad HH:mm → FormatException, reusing the
+    // shared validator — TC-HBAK-006b); then normalize to null when disabled so
+    // the two columns never disagree on import.
+    final reminderTime = _readHhmmOrNull(json, 'reminderTime');
+    return BackupBook(
+      id: _readInt(json, 'id'),
+      title: _readString(json, 'title'),
+      // author defaults to '' to mirror the DB default and tolerate older
+      // hand-edited files; it is non-derived so trusting it is fine.
+      author: _readString(json, 'author', orDefault: ''),
+      totalPages: _readInt(json, 'totalPages'),
+      startPage: _readInt(json, 'startPage', orDefault: 0),
+      currentPage: _readInt(json, 'currentPage', orDefault: 0),
+      createdAt: _readDateTime(json, 'createdAt'),
+      finishedAt: _readDateTimeOrNull(json, 'finishedAt'),
+      reminderEnabled: reminderEnabled,
+      reminderTime: reminderEnabled ? reminderTime : null,
+      // Forward category hook: absent (v1) or null tolerated via orDefault.
+      categoryId: _readIntOrNull(json, 'categoryId'),
+    );
+  }
 
   final int id;
   final String title;
@@ -84,6 +126,15 @@ class BackupBook {
   final DateTime createdAt;
   final DateTime? finishedAt;
 
+  /// Whether a daily reading reminder is scheduled for this book.
+  final bool reminderEnabled;
+
+  /// The reminder fire time as canonical `HH:mm`; `null` when disabled.
+  final String? reminderTime;
+
+  /// Forward-compatible category hook (always `null` this iteration).
+  final int? categoryId;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'title': title,
@@ -93,6 +144,10 @@ class BackupBook {
         'currentPage': currentPage,
         'createdAt': createdAt.toIso8601String(),
         'finishedAt': finishedAt?.toIso8601String(),
+        'reminderEnabled': reminderEnabled,
+        // Persist null when disabled so an exported file mirrors the DB invariant.
+        'reminderTime': reminderEnabled ? reminderTime : null,
+        'categoryId': categoryId,
       };
 }
 
@@ -142,14 +197,95 @@ class BackupReadingEntry {
       };
 }
 
-/// The complete backup payload: a versioned envelope wrapping all books and all
-/// reading entries.
+/// A single habit (reading **goal**) row as stored, serialized verbatim (v2 —
+/// SP-H5 / ACH-10).
+///
+/// Unlike [BackupBook] / [BackupReadingEntry], a habit carries **no derived
+/// fields**: its daily ✓/✗ grid + streak derive from the (recomputed)
+/// `ReadingEntries`, so the import inserts the habit row exactly as written
+/// (TC-HBAK-SVC-006). Parsing is strict and reuses the **single**
+/// [HabitType.fromStorage] mapping (a bad `type` → [FormatException], shared
+/// with TC-HENG-MAP-005); a `count` habit must carry `targetPages >= 1`
+/// (TC-HBAK-006a/006c). `categoryId` is the forward category hook (null this
+/// iteration), tolerated absent or null (TC-HBAK-007).
+class BackupHabit {
+  const BackupHabit({
+    required this.id,
+    required this.name,
+    required this.type,
+    required this.createdAt,
+    this.targetPages,
+    this.archivedAt,
+    this.sortOrder = 0,
+    this.categoryId,
+  });
+
+  /// Parses a [BackupHabit] from a decoded JSON map. Throws [FormatException] on
+  /// a missing/typed-wrong required field, an unknown `type`, or a `count` habit
+  /// whose `targetPages` is missing / `< 1`.
+  factory BackupHabit.fromJson(Map<String, dynamic> json) {
+    // Reuse the one storage mapping — no second parser (Eng Q-4). An unknown
+    // token throws FormatException (TC-HBAK-006a), matching the strict-reader
+    // contract used everywhere else here.
+    final type = HabitType.fromStorage(_readString(json, 'type'));
+    final targetPages = _readIntOrNull(json, 'targetPages');
+    // Enforce the same shape the form/repo guarantee: count ⇒ target ≥ 1, so a
+    // hand-edited file can't restore an illegal goal (TC-HBAK-006c).
+    if (type == HabitType.count && (targetPages == null || targetPages < 1)) {
+      throw const FormatException(
+        'A count habit requires "targetPages" >= 1.',
+      );
+    }
+    return BackupHabit(
+      id: _readInt(json, 'id'),
+      name: _readString(json, 'name'),
+      type: type,
+      targetPages: targetPages,
+      createdAt: _readDateTime(json, 'createdAt'),
+      archivedAt: _readDateTimeOrNull(json, 'archivedAt'),
+      sortOrder: _readInt(json, 'sortOrder', orDefault: 0),
+      categoryId: _readIntOrNull(json, 'categoryId'),
+    );
+  }
+
+  final int id;
+  final String name;
+  final HabitType type;
+
+  /// Daily page target — required (`>= 1`) for [HabitType.count]; `null` for
+  /// [HabitType.yesno].
+  final int? targetPages;
+  final DateTime createdAt;
+
+  /// Soft-archive instant; `null` while active.
+  final DateTime? archivedAt;
+  final int sortOrder;
+
+  /// Forward-compatible category hook (always `null` this iteration).
+  final int? categoryId;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        // Single storage mapping (round-trips with fromStorage).
+        'type': type.toStorage(),
+        'targetPages': targetPages,
+        'createdAt': createdAt.toIso8601String(),
+        'archivedAt': archivedAt?.toIso8601String(),
+        'sortOrder': sortOrder,
+        'categoryId': categoryId,
+      };
+}
+
+/// The complete backup payload: a versioned envelope wrapping all books, all
+/// reading entries and (v2) all habits.
 class BackupModel {
   const BackupModel({
     required this.schemaVersion,
     required this.exportedAt,
     required this.books,
     required this.readingEntries,
+    this.habits = const [],
   });
 
   /// Builds a payload for export with the current [kBackupSchemaVersion] and
@@ -158,13 +294,15 @@ class BackupModel {
     required this.exportedAt,
     required this.books,
     required this.readingEntries,
+    this.habits = const [],
   }) : schemaVersion = kBackupSchemaVersion;
 
   /// Parses and validates a [BackupModel] from a raw JSON string.
   ///
   /// Throws:
-  ///  * [BackupVersionException] if `schemaVersion` is not [kBackupSchemaVersion]
-  ///    (checked first, so an incompatible file is rejected up-front);
+  ///  * [BackupVersionException] if `schemaVersion` is outside the readable
+  ///    range `[1, kBackupSchemaVersion]` (checked first, so an incompatible
+  ///    file is rejected up-front);
   ///  * [FormatException] if the JSON is malformed or a required field is
   ///    missing / the wrong type.
   factory BackupModel.fromJsonString(String source) {
@@ -182,11 +320,14 @@ class BackupModel {
 
   /// Parses a [BackupModel] from an already-decoded JSON map.
   ///
-  /// Validates [schemaVersion] **before** reading any rows, so an unknown
-  /// version aborts with [BackupVersionException] without partial parsing.
+  /// Validates [schemaVersion] **before** reading any rows, so an out-of-range
+  /// version aborts with [BackupVersionException] without partial parsing. A
+  /// version in `[1, kBackupSchemaVersion]` is read; a **v1** file (no `habits`
+  /// key, books without reminder/category fields) imports cleanly — `habits`
+  /// becomes `[]` and the new book fields default off / null (TC-HBAK-005).
   factory BackupModel.fromJson(Map<String, dynamic> json) {
     final version = _readInt(json, 'schemaVersion');
-    if (version != kBackupSchemaVersion) {
+    if (version < _kMinReadableVersion || version > kBackupSchemaVersion) {
       throw BackupVersionException(version);
     }
     return BackupModel(
@@ -197,6 +338,11 @@ class BackupModel {
           .toList(),
       readingEntries: _readList(json, 'readingEntries')
           .map((e) => BackupReadingEntry.fromJson(_asMap(e, 'readingEntries')))
+          .toList(),
+      // Backward read: a v1 file has no `habits` key ⇒ empty list (not an
+      // error). A v2 file with a present-but-malformed habit still throws.
+      habits: _readListOrEmpty(json, 'habits')
+          .map((e) => BackupHabit.fromJson(_asMap(e, 'habits')))
           .toList(),
     );
   }
@@ -210,11 +356,15 @@ class BackupModel {
   final List<BackupBook> books;
   final List<BackupReadingEntry> readingEntries;
 
+  /// All habit (goal) rows (v2). Empty for a v1 file (TC-HBAK-005).
+  final List<BackupHabit> habits;
+
   Map<String, dynamic> toJson() => {
         'schemaVersion': schemaVersion,
         'exportedAt': exportedAt.toIso8601String(),
         'books': books.map((b) => b.toJson()).toList(),
         'readingEntries': readingEntries.map((e) => e.toJson()).toList(),
+        'habits': habits.map((h) => h.toJson()).toList(),
       };
 
   /// Serializes to a pretty-printed (2-space indented) JSON string so an
@@ -240,6 +390,19 @@ int _readInt(Map<String, dynamic> json, String key, {int? orDefault}) {
   );
 }
 
+/// Reads an **optional** integer: `null`/absent ⇒ `null` (the forward-hook
+/// `categoryId` and the nullable `targetPages` use this), but a present
+/// wrong-typed value still throws (TC-HBAK-007 tolerates null/absent only).
+int? _readIntOrNull(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value == null) return null;
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  throw FormatException(
+    'Field "$key" must be a number or null, got ${value.runtimeType}.',
+  );
+}
+
 String _readString(Map<String, dynamic> json, String key, {String? orDefault}) {
   final value = json[key];
   if (value == null) {
@@ -250,6 +413,40 @@ String _readString(Map<String, dynamic> json, String key, {String? orDefault}) {
   throw FormatException(
     'Field "$key" must be a string, got ${value.runtimeType}.',
   );
+}
+
+/// Reads an optional boolean (the v2 `reminderEnabled`): `null`/absent ⇒
+/// [orDefault] so a v1 file (no key) reads as disabled (TC-HBAK-005); a present
+/// non-bool throws.
+bool _readBool(
+  Map<String, dynamic> json,
+  String key, {
+  required bool orDefault,
+}) {
+  final value = json[key];
+  if (value == null) return orDefault;
+  if (value is bool) return value;
+  throw FormatException(
+    'Field "$key" must be a boolean, got ${value.runtimeType}.',
+  );
+}
+
+/// Reads an optional canonical `HH:mm` string: `null`/absent ⇒ `null` (a v1
+/// file or a disabled reminder); a present value is validated by the **single**
+/// shared [isValidHhmm] validator, so a bad `HH:mm` (e.g. `"8am"`) throws
+/// [FormatException] (TC-HBAK-006b — no second time parser, Eng Q-3).
+String? _readHhmmOrNull(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value == null) return null;
+  if (value is! String) {
+    throw FormatException(
+      'Field "$key" must be a string or null, got ${value.runtimeType}.',
+    );
+  }
+  if (!isValidHhmm(value)) {
+    throw FormatException('Field "$key" must be a canonical HH:mm.', value);
+  }
+  return value;
 }
 
 /// Reads a required ISO `yyyy-MM-dd` civil-date string, validating its shape via
@@ -297,6 +494,17 @@ List<dynamic> _readList(Map<String, dynamic> json, String key) {
   if (value == null) {
     throw FormatException('Missing required array field "$key".');
   }
+  if (value is List) return value;
+  throw FormatException(
+    'Field "$key" must be an array, got ${value.runtimeType}.',
+  );
+}
+
+/// Reads an **optional** array: `null`/absent ⇒ `const []` (the v2 `habits`
+/// list is absent in a v1 file — TC-HBAK-005); a present non-array still throws.
+List<dynamic> _readListOrEmpty(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value == null) return const [];
   if (value is List) return value;
   throw FormatException(
     'Field "$key" must be an array, got ${value.runtimeType}.',

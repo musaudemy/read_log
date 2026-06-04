@@ -3,21 +3,26 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../core/di/locator.dart';
 import '../features/books/presentation/pages/books_list_page.dart';
+import '../features/habits/presentation/pages/habits_page.dart';
 import '../features/statistics/presentation/cubit/today_total_cubit.dart';
 import '../features/statistics/presentation/pages/statistics_page.dart';
 
-/// The app's home: two tabs (**Books** and **Stats**) behind an
+/// The app's home: three tabs (**Books**, **Habits**, **Stats**) behind an
 /// [IndexedStack] + Material 3 [NavigationBar], with the app-wide
-/// [TodayTotalCubit] provided once above both so the shared today-total app bar
-/// reads one instance and survives tab switches (SP-07).
+/// [TodayTotalCubit] provided once above all so the shared today-total app bar
+/// reads one instance and survives tab switches (SP-07 / SP-H3).
 ///
-/// Navigation is deliberately shallow — two tabs plus pushed routes
-/// (`/book/*`, `/settings`); no drawer (SP-07 key notes). Each tab is the
-/// feature's own page (its own `Scaffold` + the shared `TodayTotalAppBar` +,
-/// on Books, the add-book FAB), so the top bar stays identical across tabs and
-/// every tab is independently runnable.
+/// Navigation is deliberately shallow — three tabs plus pushed routes
+/// (`/book/*`, `/habit/*`, `/settings`); no drawer. Each tab is the feature's
+/// own page (its own `Scaffold` + the shared `TodayTotalAppBar`), so the top bar
+/// stays identical across tabs and **no** habit status is added to it (the
+/// headline stays "pages today" — user pick).
 ///
-/// The [IndexedStack] keeps both tabs alive across switches so their cubits and
+/// The Habits tab is handed an `onOpenBooksTab` callback so a habit tile's
+/// "pages to go today" nudge **switches** to the Books tab (a tab switch, not a
+/// pushed route — SP-H3).
+///
+/// The [IndexedStack] keeps all tabs alive across switches so their cubits and
 /// reactive subscriptions are not torn down each time the user toggles tabs.
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
@@ -27,15 +32,19 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  /// 0 = Books, 1 = Stats.
+  /// 0 = Books, 1 = Habits, 2 = Stats.
   int _index = 0;
 
-  /// The two tab bodies. Each is the feature page (provides its own cubit); the
-  /// app-wide [TodayTotalCubit] comes from the `BlocProvider.value` below, so
-  /// the pages' shared app bar resolves it without re-creating it.
-  static const List<Widget> _tabs = <Widget>[
-    BooksListPage(),
-    StatisticsPage(),
+  static const int _booksTab = 0;
+
+  /// The three tab bodies. Each is the feature page (provides its own cubit);
+  /// the app-wide [TodayTotalCubit] comes from the `BlocProvider.value` below.
+  /// Built (not `const`) because the Habits tab is handed the tab-switch
+  /// callback its nudge uses to jump to the Books tab.
+  late final List<Widget> _tabs = <Widget>[
+    const BooksListPage(),
+    HabitsPage(onOpenBooksTab: () => _onTabSelected(_booksTab)),
+    const StatisticsPage(),
   ];
 
   void _onTabSelected(int index) {
@@ -65,6 +74,12 @@ class _HomeShellState extends State<HomeShell> {
               icon: Icon(Icons.menu_book_outlined),
               selectedIcon: Icon(Icons.menu_book),
               label: 'Books',
+            ),
+            NavigationDestination(
+              key: Key('tab_habits'),
+              icon: Icon(Icons.task_alt_outlined),
+              selectedIcon: Icon(Icons.task_alt),
+              label: 'Habits',
             ),
             NavigationDestination(
               key: Key('tab_stats'),

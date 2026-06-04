@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'daos/book_dao.dart';
+import 'daos/habit_dao.dart';
 import 'daos/reading_entry_dao.dart';
 import 'database_open_exception.dart';
 import 'tables.dart';
@@ -14,13 +15,14 @@ part 'app_database.g.dart';
 
 /// The ReadLog Drift database — the single SQLite store for the offline app.
 ///
-/// Owns the [Books] and [ReadingEntries] tables and exposes the two DAOs.
-/// `PRAGMA foreign_keys = ON` is enabled in [MigrationStrategy.beforeOpen] so
-/// deleting a book cascades its entries (AC-03). Opening is wrapped so any
-/// failure surfaces as a named [DatabaseOpenException] (AC-18 / F4).
+/// Owns the [Books], [ReadingEntries] and [Habits] tables and exposes their
+/// DAOs. `PRAGMA foreign_keys = ON` is enabled in
+/// [MigrationStrategy.beforeOpen] so deleting a book cascades its entries
+/// (AC-03). Opening is wrapped so any failure surfaces as a named
+/// [DatabaseOpenException] (AC-18 / F4).
 @DriftDatabase(
-  tables: [Books, ReadingEntries],
-  daos: [BookDao, ReadingEntryDao],
+  tables: [Books, ReadingEntries, Habits],
+  daos: [BookDao, ReadingEntryDao, HabitDao],
 )
 class AppDatabase extends _$AppDatabase {
   /// Opens the database on the given [executor]. Used by the production factory
@@ -32,18 +34,27 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
           await m.createAll();
         },
-        // schemaVersion 1: no upgrades yet. Skeleton kept so future schema
-        // bumps follow an established pattern (documented in SP-09).
+        // Stepwise, additive, non-destructive upgrades (guarded by `from`).
         onUpgrade: (m, from, to) async {
-          // Intentionally empty at v1. Add stepwise migrations here when
-          // schemaVersion increases.
+          // v1 → v2 (Habits + per-book reminders + category hook). All
+          // additive: a new table + ADD COLUMNs. Existing Books/ReadingEntries
+          // rows are preserved (ACH-11/18). `Habits.categoryId` ships inside
+          // the new table's createTable; only `Books.categoryId` is an
+          // addColumn. `reminderEnabled` carries a column default so the ADD
+          // COLUMN backfills existing rows (Eng A-4.2).
+          if (from < 2) {
+            await m.createTable(habits);
+            await m.addColumn(books, books.categoryId);
+            await m.addColumn(books, books.reminderEnabled);
+            await m.addColumn(books, books.reminderTime);
+          }
         },
         beforeOpen: (details) async {
           // Required for ON DELETE CASCADE (Books → ReadingEntries).

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:read_log/core/database/app_database.dart';
 import 'package:read_log/core/database/daos/book_dao.dart';
 import 'package:read_log/core/database/daos/reading_entry_dao.dart';
+import 'package:read_log/core/notifications/reminder_scheduler.dart';
 import 'package:read_log/core/utils/failures.dart';
 import 'package:read_log/core/utils/result.dart';
 import 'package:read_log/features/books/data/book_repository_impl.dart';
@@ -35,7 +36,12 @@ void main() {
     db = newTestDatabase();
     bookDao = db.bookDao;
     entryDao = db.readingEntryDao;
-    repo = BookRepositoryImpl(db, bookDao, entryDao);
+    repo = BookRepositoryImpl(
+      db,
+      bookDao,
+      entryDao,
+      const NoopReminderScheduler(),
+    );
   });
 
   tearDown(() async => db.close());
@@ -182,6 +188,7 @@ void main() {
         db,
         _ThrowingOnBookUpdateDao(db),
         entryDao,
+        const NoopReminderScheduler(),
       );
 
       final result = await throwingRepo.updateCurrentPage(id, 60, now: today);

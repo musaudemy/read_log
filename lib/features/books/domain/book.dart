@@ -17,6 +17,8 @@ class Book extends Equatable {
     required this.currentPage,
     required this.createdAt,
     this.finishedAt,
+    this.reminderEnabled = false,
+    this.reminderTime,
   });
 
   /// Persistent id. `0` is allowed for an unsaved draft.
@@ -39,6 +41,15 @@ class Book extends Equatable {
   /// When the book was finished, or `null` while active.
   final DateTime? finishedAt;
 
+  /// Whether a daily "log your progress" reminder is scheduled for this book
+  /// (SP-H4). The reminder itself lives in the OS via `ReminderScheduler`; this
+  /// is the persisted intent that survives reschedule-on-start/boot.
+  final bool reminderEnabled;
+
+  /// The reminder fire time as canonical zero-padded 24-hour `HH:mm` local, or
+  /// `null` when [reminderEnabled] is false.
+  final String? reminderTime;
+
   /// Reading progress as a fraction `[0.0, 1.0]` for the progress bar.
   double get progressFraction =>
       ProgressEngine.progressFraction(currentPage, totalPages);
@@ -53,6 +64,10 @@ class Book extends Equatable {
 
   /// A copy with selected fields replaced (`finishedAt` cannot be cleared via
   /// this helper — the repository owns set/clear transactionally).
+  ///
+  /// [reminderTime] is nullable, so pass [clearReminderTime]`: true` to set it
+  /// back to `null` (disabling); a `null` [reminderTime] argument alone keeps
+  /// the current value (the usual copyWith convention).
   Book copyWith({
     int? id,
     String? title,
@@ -62,6 +77,9 @@ class Book extends Equatable {
     int? currentPage,
     DateTime? createdAt,
     DateTime? finishedAt,
+    bool? reminderEnabled,
+    String? reminderTime,
+    bool clearReminderTime = false,
   }) =>
       Book(
         id: id ?? this.id,
@@ -72,6 +90,9 @@ class Book extends Equatable {
         currentPage: currentPage ?? this.currentPage,
         createdAt: createdAt ?? this.createdAt,
         finishedAt: finishedAt ?? this.finishedAt,
+        reminderEnabled: reminderEnabled ?? this.reminderEnabled,
+        reminderTime:
+            clearReminderTime ? null : (reminderTime ?? this.reminderTime),
       );
 
   @override
@@ -84,5 +105,7 @@ class Book extends Equatable {
         currentPage,
         createdAt,
         finishedAt,
+        reminderEnabled,
+        reminderTime,
       ];
 }

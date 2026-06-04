@@ -8,7 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:read_log/core/backup/backup_model.dart';
 import 'package:read_log/core/database/app_database.dart';
 import 'package:read_log/core/database/daos/book_dao.dart';
+import 'package:read_log/core/database/daos/habit_dao.dart';
 import 'package:read_log/core/database/daos/reading_entry_dao.dart';
+import 'package:read_log/core/notifications/reminder_scheduler.dart';
 import 'package:read_log/core/progress/progress_engine.dart';
 import 'package:read_log/features/backup/data/backup_service.dart';
 import 'package:read_log/features/books/data/book_repository_impl.dart';
@@ -37,6 +39,7 @@ void main() {
   late AppDatabase db;
   late BookDao bookDao;
   late ReadingEntryDao entryDao;
+  late HabitDao habitDao;
   late BookRepositoryImpl repo;
   late BackupService service;
 
@@ -47,8 +50,23 @@ void main() {
     db = newTestDatabase();
     bookDao = db.bookDao;
     entryDao = db.readingEntryDao;
-    repo = BookRepositoryImpl(db, bookDao, entryDao);
-    service = BackupService(db, bookDao, entryDao, clock: () => clock);
+    habitDao = db.habitDao;
+    repo = BookRepositoryImpl(
+      db,
+      bookDao,
+      entryDao,
+      const NoopReminderScheduler(),
+    );
+    // v2 service: habit DAO + a noop scheduler (this suite does not assert
+    // reschedule — that lives in backup_service_habits_test.dart).
+    service = BackupService(
+      db,
+      bookDao,
+      entryDao,
+      habitDao,
+      const NoopReminderScheduler(),
+      clock: () => clock,
+    );
   });
 
   tearDown(() async => db.close());
@@ -369,6 +387,8 @@ void main() {
         db,
         bookDao,
         throwingEntryDao,
+        habitDao,
+        const NoopReminderScheduler(),
         clock: () => clock,
       );
 
@@ -401,6 +421,8 @@ void main() {
         db,
         bookDao,
         _ThrowingOnSecondEntryDao(db),
+        habitDao,
+        const NoopReminderScheduler(),
         clock: () => clock,
       );
 
@@ -449,14 +471,18 @@ void main() {
   });
 
   group('exportToJson envelope', () {
-    test('serializes all rows with schemaVersion 1', () async {
+    test('serializes all rows with schemaVersion 2', () async {
       await seedRealistic();
       final model = BackupModel.fromJsonString(await service.exportToJson());
-      expect(model.schemaVersion, 1);
+      // Bumped to v2 by SP-H5 (habits + reminders); this assertion moved here
+      // from v1 as part of H5 (test-specs §14 conflict analysis).
+      expect(model.schemaVersion, 2);
       expect(model.books.length, 3);
       // Dune(2) + Pragmatic(1) + Farm(2) = 5 entries.
       expect(model.readingEntries.length, 5);
       expect(model.exportedAt, clock);
+      // No habits seeded in this suite ⇒ empty habits list (lossless export).
+      expect(model.habits, isEmpty);
     });
   });
 }

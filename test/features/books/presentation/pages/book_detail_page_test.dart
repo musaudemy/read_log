@@ -7,10 +7,13 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:read_log/core/di/locator.dart';
+import 'package:read_log/core/notifications/reminder_scheduler.dart';
 import 'package:read_log/core/theme/theme.dart';
 import 'package:read_log/core/utils/result.dart';
+import 'package:read_log/features/books/domain/book.dart';
 import 'package:read_log/features/books/domain/book_reading_entry.dart';
 import 'package:read_log/features/books/domain/book_repository.dart';
+import 'package:read_log/features/books/presentation/cubit/book_reminder_cubit.dart';
 import 'package:read_log/features/books/presentation/cubit/progress_update_cubit.dart';
 import 'package:read_log/features/books/presentation/pages/book_detail_page.dart';
 
@@ -27,18 +30,30 @@ void main() {
     // Recent-entries stream consumed by the detail body.
     when(() => repo.watchRecentEntries(any(), limit: any(named: 'limit')))
         .thenAnswer((_) => Stream.value(const <BookReadingEntry>[]));
-    // get_it must resolve a BookRepository (the page reads it directly).
-    if (getIt.isRegistered<BookRepository>()) {
-      getIt.unregister<BookRepository>();
-    }
-    getIt.registerSingleton<BookRepository>(repo);
+    // The detail body now also renders the SP-H4 reminder field, whose cubit
+    // hits these read/persist paths — stub them inert.
+    when(
+      () => repo.setReminder(
+        any(),
+        enabled: any(named: 'enabled'),
+        time: any(named: 'time'),
+      ),
+    ).thenAnswer((_) async => const Result.success(null));
+    // get_it must resolve a BookRepository (the page reads it directly) plus the
+    // ReminderField's noop scheduler + BookReminderCubit factory.
+    getIt
+      ..registerSingleton<BookRepository>(repo)
+      ..registerSingleton<ReminderScheduler>(const NoopReminderScheduler())
+      ..registerFactoryParam<BookReminderCubit, Book, void>(
+        (book, _) => BookReminderCubit(
+          getIt<BookRepository>(),
+          getIt<ReminderScheduler>(),
+          book: book,
+        ),
+      );
   });
 
-  tearDown(() {
-    if (getIt.isRegistered<BookRepository>()) {
-      getIt.unregister<BookRepository>();
-    }
-  });
+  tearDown(() async => getIt.reset());
 
   Future<ProgressUpdateCubit> pumpDetail(
     WidgetTester tester, {

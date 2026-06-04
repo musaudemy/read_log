@@ -177,6 +177,28 @@ class ReadingEntryDao extends DatabaseAccessor<AppDatabase>
     }).get();
   }
 
+  /// Reactive per-day SUM of pages read within `[startIso, endIso]`
+  /// (inclusive), ascending by date — the streaming twin of [sumByDateInRange].
+  /// Only days with entries appear (callers zero-fill via `DateRange.daysIn`);
+  /// emits on every relevant write so the habit ✓/✗ grid stays live (ACH-12).
+  Stream<List<DatePagesRow>> watchSumByDateInRange(
+    String startIso,
+    String endIso,
+  ) {
+    final total = readingEntries.pagesRead.sum();
+    final query = selectOnly(readingEntries)
+      ..addColumns([readingEntries.date, total])
+      ..where(_inRangeAgg(startIso, endIso))
+      ..groupBy([readingEntries.date])
+      ..orderBy([OrderingTerm.asc(readingEntries.date)]);
+    return query.map((row) {
+      return DatePagesRow(
+        row.read(readingEntries.date)!,
+        row.read(total) ?? 0,
+      );
+    }).watch();
+  }
+
   /// Per-book SUM of pages read within `[startIso, endIso]` (inclusive),
   /// descending by pages. Empty books are absent.
   Future<List<BookPagesRow>> sumByBookInRange(String startIso, String endIso) {
