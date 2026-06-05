@@ -12,6 +12,10 @@ import 'package:read_log/features/books/domain/book.dart';
 import 'package:read_log/features/books/domain/book_repository.dart';
 import 'package:read_log/features/habits/domain/habit.dart';
 import 'package:read_log/features/habits/domain/habit_repository.dart';
+import 'package:read_log/features/reader/domain/reader_book.dart';
+import 'package:read_log/features/reader/domain/reader_repository.dart';
+import 'package:read_log/features/reader/domain/reader_settings.dart';
+import 'package:read_log/features/reader/domain/reader_settings_store.dart';
 import 'package:read_log/features/statistics/domain/statistics_repository.dart';
 
 /// Mock of the books data contract for cubit/widget specs.
@@ -38,6 +42,14 @@ class MockBackupService extends Mock implements BackupService {}
 /// (today-total + statistics). Reactive sources are simulated with test-owned
 /// `StreamController`s the specs push into.
 class MockStatisticsRepository extends Mock implements StatisticsRepository {}
+
+/// Mock of the reader data contract (sp-r6) — interface-only (AC-R19): the
+/// reader cubit specs verify load/read-bytes/bookmark-persist without Drift.
+class MockReaderRepository extends Mock implements ReaderRepository {}
+
+/// Mock of the reader-settings store (sp-r6) — the global+per-book settings
+/// seam, mocked so settings live/persist specs run without a real DAO.
+class MockReaderSettingsStore extends Mock implements ReaderSettingsStore {}
 
 /// Registers fallback values for any custom types passed to `any()` in the
 /// cubit specs (mocktail requirement). Call once in `setUpAll`.
@@ -67,4 +79,15 @@ void registerCommonFallbacks() {
       createdAt: DateTime(2026, 1, 1),
     ),
   );
+  registerFallbackValue(
+    const ReaderBook(
+      id: 0,
+      title: '',
+      author: '',
+      filePath: 'x.fb2',
+      totalChars: 0,
+      bookmarkOffset: 0,
+    ),
+  );
+  registerFallbackValue(ReaderSettings.defaults);
 }

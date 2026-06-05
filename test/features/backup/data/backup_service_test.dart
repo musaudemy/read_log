@@ -56,6 +56,7 @@ void main() {
       bookDao,
       entryDao,
       const NoopReminderScheduler(),
+      tempBookFileStore(),
     );
     // v2 service: habit DAO + a noop scheduler (this suite does not assert
     // reschedule — that lives in backup_service_habits_test.dart).

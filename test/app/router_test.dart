@@ -16,6 +16,7 @@ import 'package:read_log/features/backup/presentation/settings_page.dart';
 import 'package:read_log/features/books/domain/book.dart';
 import 'package:read_log/features/books/presentation/pages/book_detail_page.dart';
 import 'package:read_log/features/books/presentation/pages/book_form_page.dart';
+import 'package:read_log/features/reader/presentation/pages/reader_page.dart';
 
 import '../helpers/mock_di.dart';
 import '../helpers/mocks.dart';
@@ -88,6 +89,12 @@ void main() {
       await pumpAt(tester, Routes.settings);
       expect(find.byType(SettingsPage), findsOneWidget);
       expect(find.text('Settings'), findsWidgets);
+    });
+
+    testWidgets('/reader/:id -> ReaderPage (sp-r6)', (tester) async {
+      await pumpAt(tester, Routes.reader(seededBook.id));
+      expect(find.byType(ReaderPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('/book/:id/edit with an unknown id -> 404 (no crash)',

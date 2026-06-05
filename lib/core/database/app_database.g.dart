@@ -85,6 +85,66 @@ class $BooksTable extends Books with TableInfo<$BooksTable, BookRow> {
   late final GeneratedColumn<String> reminderTime = GeneratedColumn<String>(
       'reminder_time', aliasedName, true,
       type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+      'uuid', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _formatMeta = const VerificationMeta('format');
+  @override
+  late final GeneratedColumn<String> format = GeneratedColumn<String>(
+      'format', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant('fb2'));
+  static const VerificationMeta _filePathMeta =
+      const VerificationMeta('filePath');
+  @override
+  late final GeneratedColumn<String> filePath = GeneratedColumn<String>(
+      'file_path', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _fileHashMeta =
+      const VerificationMeta('fileHash');
+  @override
+  late final GeneratedColumn<String> fileHash = GeneratedColumn<String>(
+      'file_hash', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _totalCharsMeta =
+      const VerificationMeta('totalChars');
+  @override
+  late final GeneratedColumn<int> totalChars = GeneratedColumn<int>(
+      'total_chars', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _seriesNameMeta =
+      const VerificationMeta('seriesName');
+  @override
+  late final GeneratedColumn<String> seriesName = GeneratedColumn<String>(
+      'series_name', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _seriesIndexMeta =
+      const VerificationMeta('seriesIndex');
+  @override
+  late final GeneratedColumn<String> seriesIndex = GeneratedColumn<String>(
+      'series_index', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _bookmarkOffsetMeta =
+      const VerificationMeta('bookmarkOffset');
+  @override
+  late final GeneratedColumn<int> bookmarkOffset = GeneratedColumn<int>(
+      'bookmark_offset', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _confirmedOffsetMeta =
+      const VerificationMeta('confirmedOffset');
+  @override
+  late final GeneratedColumn<int> confirmedOffset = GeneratedColumn<int>(
+      'confirmed_offset', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -97,7 +157,16 @@ class $BooksTable extends Books with TableInfo<$BooksTable, BookRow> {
         finishedAt,
         categoryId,
         reminderEnabled,
-        reminderTime
+        reminderTime,
+        uuid,
+        format,
+        filePath,
+        fileHash,
+        totalChars,
+        seriesName,
+        seriesIndex,
+        bookmarkOffset,
+        confirmedOffset
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -170,6 +239,52 @@ class $BooksTable extends Books with TableInfo<$BooksTable, BookRow> {
           reminderTime.isAcceptableOrUnknown(
               data['reminder_time']!, _reminderTimeMeta));
     }
+    if (data.containsKey('uuid')) {
+      context.handle(
+          _uuidMeta, uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta));
+    }
+    if (data.containsKey('format')) {
+      context.handle(_formatMeta,
+          format.isAcceptableOrUnknown(data['format']!, _formatMeta));
+    }
+    if (data.containsKey('file_path')) {
+      context.handle(_filePathMeta,
+          filePath.isAcceptableOrUnknown(data['file_path']!, _filePathMeta));
+    }
+    if (data.containsKey('file_hash')) {
+      context.handle(_fileHashMeta,
+          fileHash.isAcceptableOrUnknown(data['file_hash']!, _fileHashMeta));
+    }
+    if (data.containsKey('total_chars')) {
+      context.handle(
+          _totalCharsMeta,
+          totalChars.isAcceptableOrUnknown(
+              data['total_chars']!, _totalCharsMeta));
+    }
+    if (data.containsKey('series_name')) {
+      context.handle(
+          _seriesNameMeta,
+          seriesName.isAcceptableOrUnknown(
+              data['series_name']!, _seriesNameMeta));
+    }
+    if (data.containsKey('series_index')) {
+      context.handle(
+          _seriesIndexMeta,
+          seriesIndex.isAcceptableOrUnknown(
+              data['series_index']!, _seriesIndexMeta));
+    }
+    if (data.containsKey('bookmark_offset')) {
+      context.handle(
+          _bookmarkOffsetMeta,
+          bookmarkOffset.isAcceptableOrUnknown(
+              data['bookmark_offset']!, _bookmarkOffsetMeta));
+    }
+    if (data.containsKey('confirmed_offset')) {
+      context.handle(
+          _confirmedOffsetMeta,
+          confirmedOffset.isAcceptableOrUnknown(
+              data['confirmed_offset']!, _confirmedOffsetMeta));
+    }
     return context;
   }
 
@@ -201,6 +316,24 @@ class $BooksTable extends Books with TableInfo<$BooksTable, BookRow> {
           .read(DriftSqlType.bool, data['${effectivePrefix}reminder_enabled'])!,
       reminderTime: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}reminder_time']),
+      uuid: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}uuid']),
+      format: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}format'])!,
+      filePath: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}file_path']),
+      fileHash: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}file_hash']),
+      totalChars: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}total_chars'])!,
+      seriesName: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}series_name']),
+      seriesIndex: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}series_index']),
+      bookmarkOffset: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}bookmark_offset'])!,
+      confirmedOffset: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}confirmed_offset'])!,
     );
   }
 
@@ -251,6 +384,51 @@ class BookRow extends DataClass implements Insertable<BookRow> {
   /// The reminder fire time as canonical zero-padded 24-hour `HH:mm` local;
   /// `null` whenever [reminderEnabled] is false.
   final String? reminderTime;
+
+  /// Client-generated **UUID v4** sync identity (ADR-7). Nullable in the column
+  /// definition so the migration can add it then backfill via the id seam before
+  /// applying the UNIQUE index; always non-null in practice (set on insert /
+  /// backfilled on upgrade). Tracked for a future backend without a schema break.
+  final String? uuid;
+
+  /// Book source format: `'fb2'` for imported FB2 books (the default for new
+  /// rows). The v2→v3 migration stamps pre-existing manual rows as `'legacy'`
+  /// (no file, read-only) so they stay fully trackable (AC-MIGRATE-COMPAT).
+  final String format;
+
+  /// Relative path (under `<appDocs>/books/`) to the imported `.fb2` file, or
+  /// `null` for a legacy book with no backing file. Stored relative so a moved
+  /// app sandbox still resolves (sp-r3 owns the copy/resolve).
+  final String? filePath;
+
+  /// sha256 content hash of the imported file, used to dedupe re-imports of the
+  /// same bytes (AC-R3). `null` for legacy books.
+  final String? fileHash;
+
+  /// Total character count of the parsed FB2 body — the content-stable unit the
+  /// synthetic-page engine derives `totalPages` from (`ceil(totalChars /
+  /// pageSize)`, ADR-2). Defaults 0 (legacy / not-yet-parsed); populated by the
+  /// importer, never hand-entered (AC-R6).
+  final int totalChars;
+
+  /// Series name from FB2 `<sequence name=…>`, or `null` if the book is not part
+  /// of a series.
+  final String? seriesName;
+
+  /// Series index from FB2 `<sequence number=…>`, stored as TEXT to preserve odd
+  /// values (e.g. `"2.5"`); `null` when there is no series.
+  final String? seriesIndex;
+
+  /// **Resume bookmark** as a CHAR OFFSET into the book (ADR-4 / C4). Follows the
+  /// current scroll position (incl. peeks); controls only "reopen here". Stored
+  /// as a char offset (device-independent — a `pageSize` tune never invalidates
+  /// it). Defaults 0 (start of book).
+  final int bookmarkOffset;
+
+  /// **Confirmed progress** as a CHAR OFFSET (ADR-3 / C4): the furthest *read*
+  /// position that drives stats. Monotonic up-only (sp-r7). Decoupled from
+  /// [bookmarkOffset] so peeking ahead never inflates progress. Defaults 0.
+  final int confirmedOffset;
   const BookRow(
       {required this.id,
       required this.title,
@@ -262,7 +440,16 @@ class BookRow extends DataClass implements Insertable<BookRow> {
       this.finishedAt,
       this.categoryId,
       required this.reminderEnabled,
-      this.reminderTime});
+      this.reminderTime,
+      this.uuid,
+      required this.format,
+      this.filePath,
+      this.fileHash,
+      required this.totalChars,
+      this.seriesName,
+      this.seriesIndex,
+      required this.bookmarkOffset,
+      required this.confirmedOffset});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -283,6 +470,25 @@ class BookRow extends DataClass implements Insertable<BookRow> {
     if (!nullToAbsent || reminderTime != null) {
       map['reminder_time'] = Variable<String>(reminderTime);
     }
+    if (!nullToAbsent || uuid != null) {
+      map['uuid'] = Variable<String>(uuid);
+    }
+    map['format'] = Variable<String>(format);
+    if (!nullToAbsent || filePath != null) {
+      map['file_path'] = Variable<String>(filePath);
+    }
+    if (!nullToAbsent || fileHash != null) {
+      map['file_hash'] = Variable<String>(fileHash);
+    }
+    map['total_chars'] = Variable<int>(totalChars);
+    if (!nullToAbsent || seriesName != null) {
+      map['series_name'] = Variable<String>(seriesName);
+    }
+    if (!nullToAbsent || seriesIndex != null) {
+      map['series_index'] = Variable<String>(seriesIndex);
+    }
+    map['bookmark_offset'] = Variable<int>(bookmarkOffset);
+    map['confirmed_offset'] = Variable<int>(confirmedOffset);
     return map;
   }
 
@@ -305,6 +511,23 @@ class BookRow extends DataClass implements Insertable<BookRow> {
       reminderTime: reminderTime == null && nullToAbsent
           ? const Value.absent()
           : Value(reminderTime),
+      uuid: uuid == null && nullToAbsent ? const Value.absent() : Value(uuid),
+      format: Value(format),
+      filePath: filePath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(filePath),
+      fileHash: fileHash == null && nullToAbsent
+          ? const Value.absent()
+          : Value(fileHash),
+      totalChars: Value(totalChars),
+      seriesName: seriesName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(seriesName),
+      seriesIndex: seriesIndex == null && nullToAbsent
+          ? const Value.absent()
+          : Value(seriesIndex),
+      bookmarkOffset: Value(bookmarkOffset),
+      confirmedOffset: Value(confirmedOffset),
     );
   }
 
@@ -323,6 +546,15 @@ class BookRow extends DataClass implements Insertable<BookRow> {
       categoryId: serializer.fromJson<int?>(json['categoryId']),
       reminderEnabled: serializer.fromJson<bool>(json['reminderEnabled']),
       reminderTime: serializer.fromJson<String?>(json['reminderTime']),
+      uuid: serializer.fromJson<String?>(json['uuid']),
+      format: serializer.fromJson<String>(json['format']),
+      filePath: serializer.fromJson<String?>(json['filePath']),
+      fileHash: serializer.fromJson<String?>(json['fileHash']),
+      totalChars: serializer.fromJson<int>(json['totalChars']),
+      seriesName: serializer.fromJson<String?>(json['seriesName']),
+      seriesIndex: serializer.fromJson<String?>(json['seriesIndex']),
+      bookmarkOffset: serializer.fromJson<int>(json['bookmarkOffset']),
+      confirmedOffset: serializer.fromJson<int>(json['confirmedOffset']),
     );
   }
   @override
@@ -340,6 +572,15 @@ class BookRow extends DataClass implements Insertable<BookRow> {
       'categoryId': serializer.toJson<int?>(categoryId),
       'reminderEnabled': serializer.toJson<bool>(reminderEnabled),
       'reminderTime': serializer.toJson<String?>(reminderTime),
+      'uuid': serializer.toJson<String?>(uuid),
+      'format': serializer.toJson<String>(format),
+      'filePath': serializer.toJson<String?>(filePath),
+      'fileHash': serializer.toJson<String?>(fileHash),
+      'totalChars': serializer.toJson<int>(totalChars),
+      'seriesName': serializer.toJson<String?>(seriesName),
+      'seriesIndex': serializer.toJson<String?>(seriesIndex),
+      'bookmarkOffset': serializer.toJson<int>(bookmarkOffset),
+      'confirmedOffset': serializer.toJson<int>(confirmedOffset),
     };
   }
 
@@ -354,7 +595,16 @@ class BookRow extends DataClass implements Insertable<BookRow> {
           Value<DateTime?> finishedAt = const Value.absent(),
           Value<int?> categoryId = const Value.absent(),
           bool? reminderEnabled,
-          Value<String?> reminderTime = const Value.absent()}) =>
+          Value<String?> reminderTime = const Value.absent(),
+          Value<String?> uuid = const Value.absent(),
+          String? format,
+          Value<String?> filePath = const Value.absent(),
+          Value<String?> fileHash = const Value.absent(),
+          int? totalChars,
+          Value<String?> seriesName = const Value.absent(),
+          Value<String?> seriesIndex = const Value.absent(),
+          int? bookmarkOffset,
+          int? confirmedOffset}) =>
       BookRow(
         id: id ?? this.id,
         title: title ?? this.title,
@@ -368,6 +618,15 @@ class BookRow extends DataClass implements Insertable<BookRow> {
         reminderEnabled: reminderEnabled ?? this.reminderEnabled,
         reminderTime:
             reminderTime.present ? reminderTime.value : this.reminderTime,
+        uuid: uuid.present ? uuid.value : this.uuid,
+        format: format ?? this.format,
+        filePath: filePath.present ? filePath.value : this.filePath,
+        fileHash: fileHash.present ? fileHash.value : this.fileHash,
+        totalChars: totalChars ?? this.totalChars,
+        seriesName: seriesName.present ? seriesName.value : this.seriesName,
+        seriesIndex: seriesIndex.present ? seriesIndex.value : this.seriesIndex,
+        bookmarkOffset: bookmarkOffset ?? this.bookmarkOffset,
+        confirmedOffset: confirmedOffset ?? this.confirmedOffset,
       );
   BookRow copyWithCompanion(BooksCompanion data) {
     return BookRow(
@@ -390,6 +649,22 @@ class BookRow extends DataClass implements Insertable<BookRow> {
       reminderTime: data.reminderTime.present
           ? data.reminderTime.value
           : this.reminderTime,
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
+      format: data.format.present ? data.format.value : this.format,
+      filePath: data.filePath.present ? data.filePath.value : this.filePath,
+      fileHash: data.fileHash.present ? data.fileHash.value : this.fileHash,
+      totalChars:
+          data.totalChars.present ? data.totalChars.value : this.totalChars,
+      seriesName:
+          data.seriesName.present ? data.seriesName.value : this.seriesName,
+      seriesIndex:
+          data.seriesIndex.present ? data.seriesIndex.value : this.seriesIndex,
+      bookmarkOffset: data.bookmarkOffset.present
+          ? data.bookmarkOffset.value
+          : this.bookmarkOffset,
+      confirmedOffset: data.confirmedOffset.present
+          ? data.confirmedOffset.value
+          : this.confirmedOffset,
     );
   }
 
@@ -406,7 +681,16 @@ class BookRow extends DataClass implements Insertable<BookRow> {
           ..write('finishedAt: $finishedAt, ')
           ..write('categoryId: $categoryId, ')
           ..write('reminderEnabled: $reminderEnabled, ')
-          ..write('reminderTime: $reminderTime')
+          ..write('reminderTime: $reminderTime, ')
+          ..write('uuid: $uuid, ')
+          ..write('format: $format, ')
+          ..write('filePath: $filePath, ')
+          ..write('fileHash: $fileHash, ')
+          ..write('totalChars: $totalChars, ')
+          ..write('seriesName: $seriesName, ')
+          ..write('seriesIndex: $seriesIndex, ')
+          ..write('bookmarkOffset: $bookmarkOffset, ')
+          ..write('confirmedOffset: $confirmedOffset')
           ..write(')'))
         .toString();
   }
@@ -423,7 +707,16 @@ class BookRow extends DataClass implements Insertable<BookRow> {
       finishedAt,
       categoryId,
       reminderEnabled,
-      reminderTime);
+      reminderTime,
+      uuid,
+      format,
+      filePath,
+      fileHash,
+      totalChars,
+      seriesName,
+      seriesIndex,
+      bookmarkOffset,
+      confirmedOffset);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -438,7 +731,16 @@ class BookRow extends DataClass implements Insertable<BookRow> {
           other.finishedAt == this.finishedAt &&
           other.categoryId == this.categoryId &&
           other.reminderEnabled == this.reminderEnabled &&
-          other.reminderTime == this.reminderTime);
+          other.reminderTime == this.reminderTime &&
+          other.uuid == this.uuid &&
+          other.format == this.format &&
+          other.filePath == this.filePath &&
+          other.fileHash == this.fileHash &&
+          other.totalChars == this.totalChars &&
+          other.seriesName == this.seriesName &&
+          other.seriesIndex == this.seriesIndex &&
+          other.bookmarkOffset == this.bookmarkOffset &&
+          other.confirmedOffset == this.confirmedOffset);
 }
 
 class BooksCompanion extends UpdateCompanion<BookRow> {
@@ -453,6 +755,15 @@ class BooksCompanion extends UpdateCompanion<BookRow> {
   final Value<int?> categoryId;
   final Value<bool> reminderEnabled;
   final Value<String?> reminderTime;
+  final Value<String?> uuid;
+  final Value<String> format;
+  final Value<String?> filePath;
+  final Value<String?> fileHash;
+  final Value<int> totalChars;
+  final Value<String?> seriesName;
+  final Value<String?> seriesIndex;
+  final Value<int> bookmarkOffset;
+  final Value<int> confirmedOffset;
   const BooksCompanion({
     this.id = const Value.absent(),
     this.title = const Value.absent(),
@@ -465,6 +776,15 @@ class BooksCompanion extends UpdateCompanion<BookRow> {
     this.categoryId = const Value.absent(),
     this.reminderEnabled = const Value.absent(),
     this.reminderTime = const Value.absent(),
+    this.uuid = const Value.absent(),
+    this.format = const Value.absent(),
+    this.filePath = const Value.absent(),
+    this.fileHash = const Value.absent(),
+    this.totalChars = const Value.absent(),
+    this.seriesName = const Value.absent(),
+    this.seriesIndex = const Value.absent(),
+    this.bookmarkOffset = const Value.absent(),
+    this.confirmedOffset = const Value.absent(),
   });
   BooksCompanion.insert({
     this.id = const Value.absent(),
@@ -478,6 +798,15 @@ class BooksCompanion extends UpdateCompanion<BookRow> {
     this.categoryId = const Value.absent(),
     this.reminderEnabled = const Value.absent(),
     this.reminderTime = const Value.absent(),
+    this.uuid = const Value.absent(),
+    this.format = const Value.absent(),
+    this.filePath = const Value.absent(),
+    this.fileHash = const Value.absent(),
+    this.totalChars = const Value.absent(),
+    this.seriesName = const Value.absent(),
+    this.seriesIndex = const Value.absent(),
+    this.bookmarkOffset = const Value.absent(),
+    this.confirmedOffset = const Value.absent(),
   })  : title = Value(title),
         totalPages = Value(totalPages),
         createdAt = Value(createdAt);
@@ -493,6 +822,15 @@ class BooksCompanion extends UpdateCompanion<BookRow> {
     Expression<int>? categoryId,
     Expression<bool>? reminderEnabled,
     Expression<String>? reminderTime,
+    Expression<String>? uuid,
+    Expression<String>? format,
+    Expression<String>? filePath,
+    Expression<String>? fileHash,
+    Expression<int>? totalChars,
+    Expression<String>? seriesName,
+    Expression<String>? seriesIndex,
+    Expression<int>? bookmarkOffset,
+    Expression<int>? confirmedOffset,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -506,6 +844,15 @@ class BooksCompanion extends UpdateCompanion<BookRow> {
       if (categoryId != null) 'category_id': categoryId,
       if (reminderEnabled != null) 'reminder_enabled': reminderEnabled,
       if (reminderTime != null) 'reminder_time': reminderTime,
+      if (uuid != null) 'uuid': uuid,
+      if (format != null) 'format': format,
+      if (filePath != null) 'file_path': filePath,
+      if (fileHash != null) 'file_hash': fileHash,
+      if (totalChars != null) 'total_chars': totalChars,
+      if (seriesName != null) 'series_name': seriesName,
+      if (seriesIndex != null) 'series_index': seriesIndex,
+      if (bookmarkOffset != null) 'bookmark_offset': bookmarkOffset,
+      if (confirmedOffset != null) 'confirmed_offset': confirmedOffset,
     });
   }
 
@@ -520,7 +867,16 @@ class BooksCompanion extends UpdateCompanion<BookRow> {
       Value<DateTime?>? finishedAt,
       Value<int?>? categoryId,
       Value<bool>? reminderEnabled,
-      Value<String?>? reminderTime}) {
+      Value<String?>? reminderTime,
+      Value<String?>? uuid,
+      Value<String>? format,
+      Value<String?>? filePath,
+      Value<String?>? fileHash,
+      Value<int>? totalChars,
+      Value<String?>? seriesName,
+      Value<String?>? seriesIndex,
+      Value<int>? bookmarkOffset,
+      Value<int>? confirmedOffset}) {
     return BooksCompanion(
       id: id ?? this.id,
       title: title ?? this.title,
@@ -533,6 +889,15 @@ class BooksCompanion extends UpdateCompanion<BookRow> {
       categoryId: categoryId ?? this.categoryId,
       reminderEnabled: reminderEnabled ?? this.reminderEnabled,
       reminderTime: reminderTime ?? this.reminderTime,
+      uuid: uuid ?? this.uuid,
+      format: format ?? this.format,
+      filePath: filePath ?? this.filePath,
+      fileHash: fileHash ?? this.fileHash,
+      totalChars: totalChars ?? this.totalChars,
+      seriesName: seriesName ?? this.seriesName,
+      seriesIndex: seriesIndex ?? this.seriesIndex,
+      bookmarkOffset: bookmarkOffset ?? this.bookmarkOffset,
+      confirmedOffset: confirmedOffset ?? this.confirmedOffset,
     );
   }
 
@@ -572,6 +937,33 @@ class BooksCompanion extends UpdateCompanion<BookRow> {
     if (reminderTime.present) {
       map['reminder_time'] = Variable<String>(reminderTime.value);
     }
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
+    if (format.present) {
+      map['format'] = Variable<String>(format.value);
+    }
+    if (filePath.present) {
+      map['file_path'] = Variable<String>(filePath.value);
+    }
+    if (fileHash.present) {
+      map['file_hash'] = Variable<String>(fileHash.value);
+    }
+    if (totalChars.present) {
+      map['total_chars'] = Variable<int>(totalChars.value);
+    }
+    if (seriesName.present) {
+      map['series_name'] = Variable<String>(seriesName.value);
+    }
+    if (seriesIndex.present) {
+      map['series_index'] = Variable<String>(seriesIndex.value);
+    }
+    if (bookmarkOffset.present) {
+      map['bookmark_offset'] = Variable<int>(bookmarkOffset.value);
+    }
+    if (confirmedOffset.present) {
+      map['confirmed_offset'] = Variable<int>(confirmedOffset.value);
+    }
     return map;
   }
 
@@ -588,7 +980,16 @@ class BooksCompanion extends UpdateCompanion<BookRow> {
           ..write('finishedAt: $finishedAt, ')
           ..write('categoryId: $categoryId, ')
           ..write('reminderEnabled: $reminderEnabled, ')
-          ..write('reminderTime: $reminderTime')
+          ..write('reminderTime: $reminderTime, ')
+          ..write('uuid: $uuid, ')
+          ..write('format: $format, ')
+          ..write('filePath: $filePath, ')
+          ..write('fileHash: $fileHash, ')
+          ..write('totalChars: $totalChars, ')
+          ..write('seriesName: $seriesName, ')
+          ..write('seriesIndex: $seriesIndex, ')
+          ..write('bookmarkOffset: $bookmarkOffset, ')
+          ..write('confirmedOffset: $confirmedOffset')
           ..write(')'))
         .toString();
   }
@@ -640,9 +1041,14 @@ class $ReadingEntriesTable extends ReadingEntries
   late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
       'updated_at', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _uuidMeta = const VerificationMeta('uuid');
+  @override
+  late final GeneratedColumn<String> uuid = GeneratedColumn<String>(
+      'uuid', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   @override
   List<GeneratedColumn> get $columns =>
-      [id, bookId, date, endPage, pagesRead, updatedAt];
+      [id, bookId, date, endPage, pagesRead, updatedAt, uuid];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -686,6 +1092,10 @@ class $ReadingEntriesTable extends ReadingEntries
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
+    if (data.containsKey('uuid')) {
+      context.handle(
+          _uuidMeta, uuid.isAcceptableOrUnknown(data['uuid']!, _uuidMeta));
+    }
     return context;
   }
 
@@ -711,6 +1121,8 @@ class $ReadingEntriesTable extends ReadingEntries
           .read(DriftSqlType.int, data['${effectivePrefix}pages_read'])!,
       updatedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
+      uuid: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}uuid']),
     );
   }
 
@@ -740,13 +1152,19 @@ class ReadingEntryRow extends DataClass implements Insertable<ReadingEntryRow> {
 
   /// When this entry row was last written.
   final DateTime updatedAt;
+
+  /// Client-generated **UUID v4** sync identity (ADR-7). Added nullable by the
+  /// v2→v3 migration, backfilled via the id seam, then UNIQUE-indexed (the same
+  /// 3-step path as `Books.uuid` — C2). Always non-null in practice.
+  final String? uuid;
   const ReadingEntryRow(
       {required this.id,
       required this.bookId,
       required this.date,
       required this.endPage,
       required this.pagesRead,
-      required this.updatedAt});
+      required this.updatedAt,
+      this.uuid});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -756,6 +1174,9 @@ class ReadingEntryRow extends DataClass implements Insertable<ReadingEntryRow> {
     map['end_page'] = Variable<int>(endPage);
     map['pages_read'] = Variable<int>(pagesRead);
     map['updated_at'] = Variable<DateTime>(updatedAt);
+    if (!nullToAbsent || uuid != null) {
+      map['uuid'] = Variable<String>(uuid);
+    }
     return map;
   }
 
@@ -767,6 +1188,7 @@ class ReadingEntryRow extends DataClass implements Insertable<ReadingEntryRow> {
       endPage: Value(endPage),
       pagesRead: Value(pagesRead),
       updatedAt: Value(updatedAt),
+      uuid: uuid == null && nullToAbsent ? const Value.absent() : Value(uuid),
     );
   }
 
@@ -780,6 +1202,7 @@ class ReadingEntryRow extends DataClass implements Insertable<ReadingEntryRow> {
       endPage: serializer.fromJson<int>(json['endPage']),
       pagesRead: serializer.fromJson<int>(json['pagesRead']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      uuid: serializer.fromJson<String?>(json['uuid']),
     );
   }
   @override
@@ -792,6 +1215,7 @@ class ReadingEntryRow extends DataClass implements Insertable<ReadingEntryRow> {
       'endPage': serializer.toJson<int>(endPage),
       'pagesRead': serializer.toJson<int>(pagesRead),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'uuid': serializer.toJson<String?>(uuid),
     };
   }
 
@@ -801,7 +1225,8 @@ class ReadingEntryRow extends DataClass implements Insertable<ReadingEntryRow> {
           String? date,
           int? endPage,
           int? pagesRead,
-          DateTime? updatedAt}) =>
+          DateTime? updatedAt,
+          Value<String?> uuid = const Value.absent()}) =>
       ReadingEntryRow(
         id: id ?? this.id,
         bookId: bookId ?? this.bookId,
@@ -809,6 +1234,7 @@ class ReadingEntryRow extends DataClass implements Insertable<ReadingEntryRow> {
         endPage: endPage ?? this.endPage,
         pagesRead: pagesRead ?? this.pagesRead,
         updatedAt: updatedAt ?? this.updatedAt,
+        uuid: uuid.present ? uuid.value : this.uuid,
       );
   ReadingEntryRow copyWithCompanion(ReadingEntriesCompanion data) {
     return ReadingEntryRow(
@@ -818,6 +1244,7 @@ class ReadingEntryRow extends DataClass implements Insertable<ReadingEntryRow> {
       endPage: data.endPage.present ? data.endPage.value : this.endPage,
       pagesRead: data.pagesRead.present ? data.pagesRead.value : this.pagesRead,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      uuid: data.uuid.present ? data.uuid.value : this.uuid,
     );
   }
 
@@ -829,14 +1256,15 @@ class ReadingEntryRow extends DataClass implements Insertable<ReadingEntryRow> {
           ..write('date: $date, ')
           ..write('endPage: $endPage, ')
           ..write('pagesRead: $pagesRead, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('uuid: $uuid')
           ..write(')'))
         .toString();
   }
 
   @override
   int get hashCode =>
-      Object.hash(id, bookId, date, endPage, pagesRead, updatedAt);
+      Object.hash(id, bookId, date, endPage, pagesRead, updatedAt, uuid);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -846,7 +1274,8 @@ class ReadingEntryRow extends DataClass implements Insertable<ReadingEntryRow> {
           other.date == this.date &&
           other.endPage == this.endPage &&
           other.pagesRead == this.pagesRead &&
-          other.updatedAt == this.updatedAt);
+          other.updatedAt == this.updatedAt &&
+          other.uuid == this.uuid);
 }
 
 class ReadingEntriesCompanion extends UpdateCompanion<ReadingEntryRow> {
@@ -856,6 +1285,7 @@ class ReadingEntriesCompanion extends UpdateCompanion<ReadingEntryRow> {
   final Value<int> endPage;
   final Value<int> pagesRead;
   final Value<DateTime> updatedAt;
+  final Value<String?> uuid;
   const ReadingEntriesCompanion({
     this.id = const Value.absent(),
     this.bookId = const Value.absent(),
@@ -863,6 +1293,7 @@ class ReadingEntriesCompanion extends UpdateCompanion<ReadingEntryRow> {
     this.endPage = const Value.absent(),
     this.pagesRead = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.uuid = const Value.absent(),
   });
   ReadingEntriesCompanion.insert({
     this.id = const Value.absent(),
@@ -871,6 +1302,7 @@ class ReadingEntriesCompanion extends UpdateCompanion<ReadingEntryRow> {
     required int endPage,
     required int pagesRead,
     required DateTime updatedAt,
+    this.uuid = const Value.absent(),
   })  : bookId = Value(bookId),
         date = Value(date),
         endPage = Value(endPage),
@@ -883,6 +1315,7 @@ class ReadingEntriesCompanion extends UpdateCompanion<ReadingEntryRow> {
     Expression<int>? endPage,
     Expression<int>? pagesRead,
     Expression<DateTime>? updatedAt,
+    Expression<String>? uuid,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -891,6 +1324,7 @@ class ReadingEntriesCompanion extends UpdateCompanion<ReadingEntryRow> {
       if (endPage != null) 'end_page': endPage,
       if (pagesRead != null) 'pages_read': pagesRead,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (uuid != null) 'uuid': uuid,
     });
   }
 
@@ -900,7 +1334,8 @@ class ReadingEntriesCompanion extends UpdateCompanion<ReadingEntryRow> {
       Value<String>? date,
       Value<int>? endPage,
       Value<int>? pagesRead,
-      Value<DateTime>? updatedAt}) {
+      Value<DateTime>? updatedAt,
+      Value<String?>? uuid}) {
     return ReadingEntriesCompanion(
       id: id ?? this.id,
       bookId: bookId ?? this.bookId,
@@ -908,6 +1343,7 @@ class ReadingEntriesCompanion extends UpdateCompanion<ReadingEntryRow> {
       endPage: endPage ?? this.endPage,
       pagesRead: pagesRead ?? this.pagesRead,
       updatedAt: updatedAt ?? this.updatedAt,
+      uuid: uuid ?? this.uuid,
     );
   }
 
@@ -932,6 +1368,9 @@ class ReadingEntriesCompanion extends UpdateCompanion<ReadingEntryRow> {
     if (updatedAt.present) {
       map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
+    if (uuid.present) {
+      map['uuid'] = Variable<String>(uuid.value);
+    }
     return map;
   }
 
@@ -943,7 +1382,8 @@ class ReadingEntriesCompanion extends UpdateCompanion<ReadingEntryRow> {
           ..write('date: $date, ')
           ..write('endPage: $endPage, ')
           ..write('pagesRead: $pagesRead, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('uuid: $uuid')
           ..write(')'))
         .toString();
   }
@@ -1393,24 +1833,403 @@ class HabitsCompanion extends UpdateCompanion<HabitRow> {
   }
 }
 
+class $ReaderSettingsTable extends ReaderSettings
+    with TableInfo<$ReaderSettingsTable, ReaderSettingsRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ReaderSettingsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+      'id', aliasedName, false,
+      hasAutoIncrement: true,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
+  static const VerificationMeta _bookIdMeta = const VerificationMeta('bookId');
+  @override
+  late final GeneratedColumn<int> bookId = GeneratedColumn<int>(
+      'book_id', aliasedName, true,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'REFERENCES books (id) ON DELETE CASCADE'));
+  static const VerificationMeta _fontScaleMeta =
+      const VerificationMeta('fontScale');
+  @override
+  late final GeneratedColumn<double> fontScale = GeneratedColumn<double>(
+      'font_scale', aliasedName, true,
+      type: DriftSqlType.double, requiredDuringInsert: false);
+  static const VerificationMeta _fontFamilyMeta =
+      const VerificationMeta('fontFamily');
+  @override
+  late final GeneratedColumn<String> fontFamily = GeneratedColumn<String>(
+      'font_family', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _themeModeMeta =
+      const VerificationMeta('themeMode');
+  @override
+  late final GeneratedColumn<String> themeMode = GeneratedColumn<String>(
+      'theme_mode', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _orientationLockMeta =
+      const VerificationMeta('orientationLock');
+  @override
+  late final GeneratedColumn<String> orientationLock = GeneratedColumn<String>(
+      'orientation_lock', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  @override
+  List<GeneratedColumn> get $columns =>
+      [id, bookId, fontScale, fontFamily, themeMode, orientationLock];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'reader_settings';
+  @override
+  VerificationContext validateIntegrity(Insertable<ReaderSettingsRow> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('book_id')) {
+      context.handle(_bookIdMeta,
+          bookId.isAcceptableOrUnknown(data['book_id']!, _bookIdMeta));
+    }
+    if (data.containsKey('font_scale')) {
+      context.handle(_fontScaleMeta,
+          fontScale.isAcceptableOrUnknown(data['font_scale']!, _fontScaleMeta));
+    }
+    if (data.containsKey('font_family')) {
+      context.handle(
+          _fontFamilyMeta,
+          fontFamily.isAcceptableOrUnknown(
+              data['font_family']!, _fontFamilyMeta));
+    }
+    if (data.containsKey('theme_mode')) {
+      context.handle(_themeModeMeta,
+          themeMode.isAcceptableOrUnknown(data['theme_mode']!, _themeModeMeta));
+    }
+    if (data.containsKey('orientation_lock')) {
+      context.handle(
+          _orientationLockMeta,
+          orientationLock.isAcceptableOrUnknown(
+              data['orientation_lock']!, _orientationLockMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+        {bookId},
+      ];
+  @override
+  ReaderSettingsRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ReaderSettingsRow(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
+      bookId: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}book_id']),
+      fontScale: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}font_scale']),
+      fontFamily: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}font_family']),
+      themeMode: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}theme_mode']),
+      orientationLock: attachedDatabase.typeMapping.read(
+          DriftSqlType.string, data['${effectivePrefix}orientation_lock']),
+    );
+  }
+
+  @override
+  $ReaderSettingsTable createAlias(String alias) {
+    return $ReaderSettingsTable(attachedDatabase, alias);
+  }
+}
+
+class ReaderSettingsRow extends DataClass
+    implements Insertable<ReaderSettingsRow> {
+  /// Surrogate primary key.
+  final int id;
+
+  /// The book these settings apply to, or `null` for the global-default row.
+  /// `ON DELETE CASCADE` so deleting a book drops its per-book override row
+  /// (requires `PRAGMA foreign_keys = ON`). `UNIQUE` (one settings row per book;
+  /// the global row is the single `null`) is enforced by a partial/expression
+  /// index created in the migration — SQLite treats multiple NULLs as distinct,
+  /// so a plain UNIQUE would still allow one null row, which is exactly the one
+  /// global row we want.
+  final int? bookId;
+
+  /// Font scale multiplier (e.g. `1.0`), or `null` to inherit.
+  final double? fontScale;
+
+  /// Font family: `'serif'` or `'sans'`, or `null` to inherit.
+  final String? fontFamily;
+
+  /// Reader theme: `'day'`, `'night'` or `'system'`, or `null` to inherit.
+  final String? themeMode;
+
+  /// Orientation lock token (e.g. `'portrait'` / `'landscape'` / `'none'`), or
+  /// `null` to inherit.
+  final String? orientationLock;
+  const ReaderSettingsRow(
+      {required this.id,
+      this.bookId,
+      this.fontScale,
+      this.fontFamily,
+      this.themeMode,
+      this.orientationLock});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    if (!nullToAbsent || bookId != null) {
+      map['book_id'] = Variable<int>(bookId);
+    }
+    if (!nullToAbsent || fontScale != null) {
+      map['font_scale'] = Variable<double>(fontScale);
+    }
+    if (!nullToAbsent || fontFamily != null) {
+      map['font_family'] = Variable<String>(fontFamily);
+    }
+    if (!nullToAbsent || themeMode != null) {
+      map['theme_mode'] = Variable<String>(themeMode);
+    }
+    if (!nullToAbsent || orientationLock != null) {
+      map['orientation_lock'] = Variable<String>(orientationLock);
+    }
+    return map;
+  }
+
+  ReaderSettingsCompanion toCompanion(bool nullToAbsent) {
+    return ReaderSettingsCompanion(
+      id: Value(id),
+      bookId:
+          bookId == null && nullToAbsent ? const Value.absent() : Value(bookId),
+      fontScale: fontScale == null && nullToAbsent
+          ? const Value.absent()
+          : Value(fontScale),
+      fontFamily: fontFamily == null && nullToAbsent
+          ? const Value.absent()
+          : Value(fontFamily),
+      themeMode: themeMode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(themeMode),
+      orientationLock: orientationLock == null && nullToAbsent
+          ? const Value.absent()
+          : Value(orientationLock),
+    );
+  }
+
+  factory ReaderSettingsRow.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ReaderSettingsRow(
+      id: serializer.fromJson<int>(json['id']),
+      bookId: serializer.fromJson<int?>(json['bookId']),
+      fontScale: serializer.fromJson<double?>(json['fontScale']),
+      fontFamily: serializer.fromJson<String?>(json['fontFamily']),
+      themeMode: serializer.fromJson<String?>(json['themeMode']),
+      orientationLock: serializer.fromJson<String?>(json['orientationLock']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'bookId': serializer.toJson<int?>(bookId),
+      'fontScale': serializer.toJson<double?>(fontScale),
+      'fontFamily': serializer.toJson<String?>(fontFamily),
+      'themeMode': serializer.toJson<String?>(themeMode),
+      'orientationLock': serializer.toJson<String?>(orientationLock),
+    };
+  }
+
+  ReaderSettingsRow copyWith(
+          {int? id,
+          Value<int?> bookId = const Value.absent(),
+          Value<double?> fontScale = const Value.absent(),
+          Value<String?> fontFamily = const Value.absent(),
+          Value<String?> themeMode = const Value.absent(),
+          Value<String?> orientationLock = const Value.absent()}) =>
+      ReaderSettingsRow(
+        id: id ?? this.id,
+        bookId: bookId.present ? bookId.value : this.bookId,
+        fontScale: fontScale.present ? fontScale.value : this.fontScale,
+        fontFamily: fontFamily.present ? fontFamily.value : this.fontFamily,
+        themeMode: themeMode.present ? themeMode.value : this.themeMode,
+        orientationLock: orientationLock.present
+            ? orientationLock.value
+            : this.orientationLock,
+      );
+  ReaderSettingsRow copyWithCompanion(ReaderSettingsCompanion data) {
+    return ReaderSettingsRow(
+      id: data.id.present ? data.id.value : this.id,
+      bookId: data.bookId.present ? data.bookId.value : this.bookId,
+      fontScale: data.fontScale.present ? data.fontScale.value : this.fontScale,
+      fontFamily:
+          data.fontFamily.present ? data.fontFamily.value : this.fontFamily,
+      themeMode: data.themeMode.present ? data.themeMode.value : this.themeMode,
+      orientationLock: data.orientationLock.present
+          ? data.orientationLock.value
+          : this.orientationLock,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReaderSettingsRow(')
+          ..write('id: $id, ')
+          ..write('bookId: $bookId, ')
+          ..write('fontScale: $fontScale, ')
+          ..write('fontFamily: $fontFamily, ')
+          ..write('themeMode: $themeMode, ')
+          ..write('orientationLock: $orientationLock')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      id, bookId, fontScale, fontFamily, themeMode, orientationLock);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ReaderSettingsRow &&
+          other.id == this.id &&
+          other.bookId == this.bookId &&
+          other.fontScale == this.fontScale &&
+          other.fontFamily == this.fontFamily &&
+          other.themeMode == this.themeMode &&
+          other.orientationLock == this.orientationLock);
+}
+
+class ReaderSettingsCompanion extends UpdateCompanion<ReaderSettingsRow> {
+  final Value<int> id;
+  final Value<int?> bookId;
+  final Value<double?> fontScale;
+  final Value<String?> fontFamily;
+  final Value<String?> themeMode;
+  final Value<String?> orientationLock;
+  const ReaderSettingsCompanion({
+    this.id = const Value.absent(),
+    this.bookId = const Value.absent(),
+    this.fontScale = const Value.absent(),
+    this.fontFamily = const Value.absent(),
+    this.themeMode = const Value.absent(),
+    this.orientationLock = const Value.absent(),
+  });
+  ReaderSettingsCompanion.insert({
+    this.id = const Value.absent(),
+    this.bookId = const Value.absent(),
+    this.fontScale = const Value.absent(),
+    this.fontFamily = const Value.absent(),
+    this.themeMode = const Value.absent(),
+    this.orientationLock = const Value.absent(),
+  });
+  static Insertable<ReaderSettingsRow> custom({
+    Expression<int>? id,
+    Expression<int>? bookId,
+    Expression<double>? fontScale,
+    Expression<String>? fontFamily,
+    Expression<String>? themeMode,
+    Expression<String>? orientationLock,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (bookId != null) 'book_id': bookId,
+      if (fontScale != null) 'font_scale': fontScale,
+      if (fontFamily != null) 'font_family': fontFamily,
+      if (themeMode != null) 'theme_mode': themeMode,
+      if (orientationLock != null) 'orientation_lock': orientationLock,
+    });
+  }
+
+  ReaderSettingsCompanion copyWith(
+      {Value<int>? id,
+      Value<int?>? bookId,
+      Value<double?>? fontScale,
+      Value<String?>? fontFamily,
+      Value<String?>? themeMode,
+      Value<String?>? orientationLock}) {
+    return ReaderSettingsCompanion(
+      id: id ?? this.id,
+      bookId: bookId ?? this.bookId,
+      fontScale: fontScale ?? this.fontScale,
+      fontFamily: fontFamily ?? this.fontFamily,
+      themeMode: themeMode ?? this.themeMode,
+      orientationLock: orientationLock ?? this.orientationLock,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (bookId.present) {
+      map['book_id'] = Variable<int>(bookId.value);
+    }
+    if (fontScale.present) {
+      map['font_scale'] = Variable<double>(fontScale.value);
+    }
+    if (fontFamily.present) {
+      map['font_family'] = Variable<String>(fontFamily.value);
+    }
+    if (themeMode.present) {
+      map['theme_mode'] = Variable<String>(themeMode.value);
+    }
+    if (orientationLock.present) {
+      map['orientation_lock'] = Variable<String>(orientationLock.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReaderSettingsCompanion(')
+          ..write('id: $id, ')
+          ..write('bookId: $bookId, ')
+          ..write('fontScale: $fontScale, ')
+          ..write('fontFamily: $fontFamily, ')
+          ..write('themeMode: $themeMode, ')
+          ..write('orientationLock: $orientationLock')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $BooksTable books = $BooksTable(this);
   late final $ReadingEntriesTable readingEntries = $ReadingEntriesTable(this);
   late final $HabitsTable habits = $HabitsTable(this);
+  late final $ReaderSettingsTable readerSettings = $ReaderSettingsTable(this);
   late final Index idxReadingEntriesDate = Index('idx_reading_entries_date',
       'CREATE INDEX idx_reading_entries_date ON reading_entries (date)');
   late final BookDao bookDao = BookDao(this as AppDatabase);
   late final ReadingEntryDao readingEntryDao =
       ReadingEntryDao(this as AppDatabase);
   late final HabitDao habitDao = HabitDao(this as AppDatabase);
+  late final ReaderSettingsDao readerSettingsDao =
+      ReaderSettingsDao(this as AppDatabase);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities =>
-      [books, readingEntries, habits, idxReadingEntriesDate];
+      [books, readingEntries, habits, readerSettings, idxReadingEntriesDate];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules(
         [
@@ -1419,6 +2238,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
                 limitUpdateKind: UpdateKind.delete),
             result: [
               TableUpdate('reading_entries', kind: UpdateKind.delete),
+            ],
+          ),
+          WritePropagation(
+            on: TableUpdateQuery.onTableName('books',
+                limitUpdateKind: UpdateKind.delete),
+            result: [
+              TableUpdate('reader_settings', kind: UpdateKind.delete),
             ],
           ),
         ],
@@ -1437,6 +2263,15 @@ typedef $$BooksTableCreateCompanionBuilder = BooksCompanion Function({
   Value<int?> categoryId,
   Value<bool> reminderEnabled,
   Value<String?> reminderTime,
+  Value<String?> uuid,
+  Value<String> format,
+  Value<String?> filePath,
+  Value<String?> fileHash,
+  Value<int> totalChars,
+  Value<String?> seriesName,
+  Value<String?> seriesIndex,
+  Value<int> bookmarkOffset,
+  Value<int> confirmedOffset,
 });
 typedef $$BooksTableUpdateCompanionBuilder = BooksCompanion Function({
   Value<int> id,
@@ -1450,6 +2285,15 @@ typedef $$BooksTableUpdateCompanionBuilder = BooksCompanion Function({
   Value<int?> categoryId,
   Value<bool> reminderEnabled,
   Value<String?> reminderTime,
+  Value<String?> uuid,
+  Value<String> format,
+  Value<String?> filePath,
+  Value<String?> fileHash,
+  Value<int> totalChars,
+  Value<String?> seriesName,
+  Value<String?> seriesIndex,
+  Value<int> bookmarkOffset,
+  Value<int> confirmedOffset,
 });
 
 final class $$BooksTableReferences
@@ -1467,6 +2311,21 @@ final class $$BooksTableReferences
         .filter((f) => f.bookId.id.sqlEquals($_itemColumn<int>('id')!));
 
     final cache = $_typedResult.readTableOrNull(_readingEntriesRefsTable($_db));
+    return ProcessedTableManager(
+        manager.$state.copyWith(prefetchedData: cache));
+  }
+
+  static MultiTypedResultKey<$ReaderSettingsTable, List<ReaderSettingsRow>>
+      _readerSettingsRefsTable(_$AppDatabase db) =>
+          MultiTypedResultKey.fromTable(db.readerSettings,
+              aliasName:
+                  $_aliasNameGenerator(db.books.id, db.readerSettings.bookId));
+
+  $$ReaderSettingsTableProcessedTableManager get readerSettingsRefs {
+    final manager = $$ReaderSettingsTableTableManager($_db, $_db.readerSettings)
+        .filter((f) => f.bookId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_readerSettingsRefsTable($_db));
     return ProcessedTableManager(
         manager.$state.copyWith(prefetchedData: cache));
   }
@@ -1514,6 +2373,35 @@ class $$BooksTableFilterComposer extends Composer<_$AppDatabase, $BooksTable> {
   ColumnFilters<String> get reminderTime => $composableBuilder(
       column: $table.reminderTime, builder: (column) => ColumnFilters(column));
 
+  ColumnFilters<String> get uuid => $composableBuilder(
+      column: $table.uuid, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get format => $composableBuilder(
+      column: $table.format, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get filePath => $composableBuilder(
+      column: $table.filePath, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get fileHash => $composableBuilder(
+      column: $table.fileHash, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get totalChars => $composableBuilder(
+      column: $table.totalChars, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get seriesName => $composableBuilder(
+      column: $table.seriesName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get seriesIndex => $composableBuilder(
+      column: $table.seriesIndex, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get bookmarkOffset => $composableBuilder(
+      column: $table.bookmarkOffset,
+      builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get confirmedOffset => $composableBuilder(
+      column: $table.confirmedOffset,
+      builder: (column) => ColumnFilters(column));
+
   Expression<bool> readingEntriesRefs(
       Expression<bool> Function($$ReadingEntriesTableFilterComposer f) f) {
     final $$ReadingEntriesTableFilterComposer composer = $composerBuilder(
@@ -1527,6 +2415,27 @@ class $$BooksTableFilterComposer extends Composer<_$AppDatabase, $BooksTable> {
             $$ReadingEntriesTableFilterComposer(
               $db: $db,
               $table: $db.readingEntries,
+              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+              joinBuilder: joinBuilder,
+              $removeJoinBuilderFromRootComposer:
+                  $removeJoinBuilderFromRootComposer,
+            ));
+    return f(composer);
+  }
+
+  Expression<bool> readerSettingsRefs(
+      Expression<bool> Function($$ReaderSettingsTableFilterComposer f) f) {
+    final $$ReaderSettingsTableFilterComposer composer = $composerBuilder(
+        composer: this,
+        getCurrentColumn: (t) => t.id,
+        referencedTable: $db.readerSettings,
+        getReferencedColumn: (t) => t.bookId,
+        builder: (joinBuilder,
+                {$addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer}) =>
+            $$ReaderSettingsTableFilterComposer(
+              $db: $db,
+              $table: $db.readerSettings,
               $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
               joinBuilder: joinBuilder,
               $removeJoinBuilderFromRootComposer:
@@ -1579,6 +2488,35 @@ class $$BooksTableOrderingComposer
   ColumnOrderings<String> get reminderTime => $composableBuilder(
       column: $table.reminderTime,
       builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get uuid => $composableBuilder(
+      column: $table.uuid, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get format => $composableBuilder(
+      column: $table.format, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get filePath => $composableBuilder(
+      column: $table.filePath, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get fileHash => $composableBuilder(
+      column: $table.fileHash, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get totalChars => $composableBuilder(
+      column: $table.totalChars, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get seriesName => $composableBuilder(
+      column: $table.seriesName, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get seriesIndex => $composableBuilder(
+      column: $table.seriesIndex, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get bookmarkOffset => $composableBuilder(
+      column: $table.bookmarkOffset,
+      builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get confirmedOffset => $composableBuilder(
+      column: $table.confirmedOffset,
+      builder: (column) => ColumnOrderings(column));
 }
 
 class $$BooksTableAnnotationComposer
@@ -1623,6 +2561,33 @@ class $$BooksTableAnnotationComposer
   GeneratedColumn<String> get reminderTime => $composableBuilder(
       column: $table.reminderTime, builder: (column) => column);
 
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
+
+  GeneratedColumn<String> get format =>
+      $composableBuilder(column: $table.format, builder: (column) => column);
+
+  GeneratedColumn<String> get filePath =>
+      $composableBuilder(column: $table.filePath, builder: (column) => column);
+
+  GeneratedColumn<String> get fileHash =>
+      $composableBuilder(column: $table.fileHash, builder: (column) => column);
+
+  GeneratedColumn<int> get totalChars => $composableBuilder(
+      column: $table.totalChars, builder: (column) => column);
+
+  GeneratedColumn<String> get seriesName => $composableBuilder(
+      column: $table.seriesName, builder: (column) => column);
+
+  GeneratedColumn<String> get seriesIndex => $composableBuilder(
+      column: $table.seriesIndex, builder: (column) => column);
+
+  GeneratedColumn<int> get bookmarkOffset => $composableBuilder(
+      column: $table.bookmarkOffset, builder: (column) => column);
+
+  GeneratedColumn<int> get confirmedOffset => $composableBuilder(
+      column: $table.confirmedOffset, builder: (column) => column);
+
   Expression<T> readingEntriesRefs<T extends Object>(
       Expression<T> Function($$ReadingEntriesTableAnnotationComposer a) f) {
     final $$ReadingEntriesTableAnnotationComposer composer = $composerBuilder(
@@ -1643,6 +2608,27 @@ class $$BooksTableAnnotationComposer
             ));
     return f(composer);
   }
+
+  Expression<T> readerSettingsRefs<T extends Object>(
+      Expression<T> Function($$ReaderSettingsTableAnnotationComposer a) f) {
+    final $$ReaderSettingsTableAnnotationComposer composer = $composerBuilder(
+        composer: this,
+        getCurrentColumn: (t) => t.id,
+        referencedTable: $db.readerSettings,
+        getReferencedColumn: (t) => t.bookId,
+        builder: (joinBuilder,
+                {$addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer}) =>
+            $$ReaderSettingsTableAnnotationComposer(
+              $db: $db,
+              $table: $db.readerSettings,
+              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+              joinBuilder: joinBuilder,
+              $removeJoinBuilderFromRootComposer:
+                  $removeJoinBuilderFromRootComposer,
+            ));
+    return f(composer);
+  }
 }
 
 class $$BooksTableTableManager extends RootTableManager<
@@ -1656,7 +2642,8 @@ class $$BooksTableTableManager extends RootTableManager<
     $$BooksTableUpdateCompanionBuilder,
     (BookRow, $$BooksTableReferences),
     BookRow,
-    PrefetchHooks Function({bool readingEntriesRefs})> {
+    PrefetchHooks Function(
+        {bool readingEntriesRefs, bool readerSettingsRefs})> {
   $$BooksTableTableManager(_$AppDatabase db, $BooksTable table)
       : super(TableManagerState(
           db: db,
@@ -1679,6 +2666,15 @@ class $$BooksTableTableManager extends RootTableManager<
             Value<int?> categoryId = const Value.absent(),
             Value<bool> reminderEnabled = const Value.absent(),
             Value<String?> reminderTime = const Value.absent(),
+            Value<String?> uuid = const Value.absent(),
+            Value<String> format = const Value.absent(),
+            Value<String?> filePath = const Value.absent(),
+            Value<String?> fileHash = const Value.absent(),
+            Value<int> totalChars = const Value.absent(),
+            Value<String?> seriesName = const Value.absent(),
+            Value<String?> seriesIndex = const Value.absent(),
+            Value<int> bookmarkOffset = const Value.absent(),
+            Value<int> confirmedOffset = const Value.absent(),
           }) =>
               BooksCompanion(
             id: id,
@@ -1692,6 +2688,15 @@ class $$BooksTableTableManager extends RootTableManager<
             categoryId: categoryId,
             reminderEnabled: reminderEnabled,
             reminderTime: reminderTime,
+            uuid: uuid,
+            format: format,
+            filePath: filePath,
+            fileHash: fileHash,
+            totalChars: totalChars,
+            seriesName: seriesName,
+            seriesIndex: seriesIndex,
+            bookmarkOffset: bookmarkOffset,
+            confirmedOffset: confirmedOffset,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
@@ -1705,6 +2710,15 @@ class $$BooksTableTableManager extends RootTableManager<
             Value<int?> categoryId = const Value.absent(),
             Value<bool> reminderEnabled = const Value.absent(),
             Value<String?> reminderTime = const Value.absent(),
+            Value<String?> uuid = const Value.absent(),
+            Value<String> format = const Value.absent(),
+            Value<String?> filePath = const Value.absent(),
+            Value<String?> fileHash = const Value.absent(),
+            Value<int> totalChars = const Value.absent(),
+            Value<String?> seriesName = const Value.absent(),
+            Value<String?> seriesIndex = const Value.absent(),
+            Value<int> bookmarkOffset = const Value.absent(),
+            Value<int> confirmedOffset = const Value.absent(),
           }) =>
               BooksCompanion.insert(
             id: id,
@@ -1718,16 +2732,27 @@ class $$BooksTableTableManager extends RootTableManager<
             categoryId: categoryId,
             reminderEnabled: reminderEnabled,
             reminderTime: reminderTime,
+            uuid: uuid,
+            format: format,
+            filePath: filePath,
+            fileHash: fileHash,
+            totalChars: totalChars,
+            seriesName: seriesName,
+            seriesIndex: seriesIndex,
+            bookmarkOffset: bookmarkOffset,
+            confirmedOffset: confirmedOffset,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) =>
                   (e.readTable(table), $$BooksTableReferences(db, table, e)))
               .toList(),
-          prefetchHooksCallback: ({readingEntriesRefs = false}) {
+          prefetchHooksCallback: (
+              {readingEntriesRefs = false, readerSettingsRefs = false}) {
             return PrefetchHooks(
               db: db,
               explicitlyWatchedTables: [
-                if (readingEntriesRefs) db.readingEntries
+                if (readingEntriesRefs) db.readingEntries,
+                if (readerSettingsRefs) db.readerSettings
               ],
               addJoins: null,
               getPrefetchedDataCallback: (items) async {
@@ -1741,6 +2766,19 @@ class $$BooksTableTableManager extends RootTableManager<
                         managerFromTypedResult: (p0) =>
                             $$BooksTableReferences(db, table, p0)
                                 .readingEntriesRefs,
+                        referencedItemsForCurrentItem: (item,
+                                referencedItems) =>
+                            referencedItems.where((e) => e.bookId == item.id),
+                        typedResults: items),
+                  if (readerSettingsRefs)
+                    await $_getPrefetchedData<BookRow, $BooksTable,
+                            ReaderSettingsRow>(
+                        currentTable: table,
+                        referencedTable:
+                            $$BooksTableReferences._readerSettingsRefsTable(db),
+                        managerFromTypedResult: (p0) =>
+                            $$BooksTableReferences(db, table, p0)
+                                .readerSettingsRefs,
                         referencedItemsForCurrentItem: (item,
                                 referencedItems) =>
                             referencedItems.where((e) => e.bookId == item.id),
@@ -1763,7 +2801,7 @@ typedef $$BooksTableProcessedTableManager = ProcessedTableManager<
     $$BooksTableUpdateCompanionBuilder,
     (BookRow, $$BooksTableReferences),
     BookRow,
-    PrefetchHooks Function({bool readingEntriesRefs})>;
+    PrefetchHooks Function({bool readingEntriesRefs, bool readerSettingsRefs})>;
 typedef $$ReadingEntriesTableCreateCompanionBuilder = ReadingEntriesCompanion
     Function({
   Value<int> id,
@@ -1772,6 +2810,7 @@ typedef $$ReadingEntriesTableCreateCompanionBuilder = ReadingEntriesCompanion
   required int endPage,
   required int pagesRead,
   required DateTime updatedAt,
+  Value<String?> uuid,
 });
 typedef $$ReadingEntriesTableUpdateCompanionBuilder = ReadingEntriesCompanion
     Function({
@@ -1781,6 +2820,7 @@ typedef $$ReadingEntriesTableUpdateCompanionBuilder = ReadingEntriesCompanion
   Value<int> endPage,
   Value<int> pagesRead,
   Value<DateTime> updatedAt,
+  Value<String?> uuid,
 });
 
 final class $$ReadingEntriesTableReferences extends BaseReferences<
@@ -1827,6 +2867,9 @@ class $$ReadingEntriesTableFilterComposer
   ColumnFilters<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnFilters(column));
 
+  ColumnFilters<String> get uuid => $composableBuilder(
+      column: $table.uuid, builder: (column) => ColumnFilters(column));
+
   $$BooksTableFilterComposer get bookId {
     final $$BooksTableFilterComposer composer = $composerBuilder(
         composer: this,
@@ -1872,6 +2915,9 @@ class $$ReadingEntriesTableOrderingComposer
   ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
       column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get uuid => $composableBuilder(
+      column: $table.uuid, builder: (column) => ColumnOrderings(column));
+
   $$BooksTableOrderingComposer get bookId {
     final $$BooksTableOrderingComposer composer = $composerBuilder(
         composer: this,
@@ -1916,6 +2962,9 @@ class $$ReadingEntriesTableAnnotationComposer
 
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get uuid =>
+      $composableBuilder(column: $table.uuid, builder: (column) => column);
 
   $$BooksTableAnnotationComposer get bookId {
     final $$BooksTableAnnotationComposer composer = $composerBuilder(
@@ -1968,6 +3017,7 @@ class $$ReadingEntriesTableTableManager extends RootTableManager<
             Value<int> endPage = const Value.absent(),
             Value<int> pagesRead = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
+            Value<String?> uuid = const Value.absent(),
           }) =>
               ReadingEntriesCompanion(
             id: id,
@@ -1976,6 +3026,7 @@ class $$ReadingEntriesTableTableManager extends RootTableManager<
             endPage: endPage,
             pagesRead: pagesRead,
             updatedAt: updatedAt,
+            uuid: uuid,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
@@ -1984,6 +3035,7 @@ class $$ReadingEntriesTableTableManager extends RootTableManager<
             required int endPage,
             required int pagesRead,
             required DateTime updatedAt,
+            Value<String?> uuid = const Value.absent(),
           }) =>
               ReadingEntriesCompanion.insert(
             id: id,
@@ -1992,6 +3044,7 @@ class $$ReadingEntriesTableTableManager extends RootTableManager<
             endPage: endPage,
             pagesRead: pagesRead,
             updatedAt: updatedAt,
+            uuid: uuid,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (
@@ -2253,6 +3306,293 @@ typedef $$HabitsTableProcessedTableManager = ProcessedTableManager<
     (HabitRow, BaseReferences<_$AppDatabase, $HabitsTable, HabitRow>),
     HabitRow,
     PrefetchHooks Function()>;
+typedef $$ReaderSettingsTableCreateCompanionBuilder = ReaderSettingsCompanion
+    Function({
+  Value<int> id,
+  Value<int?> bookId,
+  Value<double?> fontScale,
+  Value<String?> fontFamily,
+  Value<String?> themeMode,
+  Value<String?> orientationLock,
+});
+typedef $$ReaderSettingsTableUpdateCompanionBuilder = ReaderSettingsCompanion
+    Function({
+  Value<int> id,
+  Value<int?> bookId,
+  Value<double?> fontScale,
+  Value<String?> fontFamily,
+  Value<String?> themeMode,
+  Value<String?> orientationLock,
+});
+
+final class $$ReaderSettingsTableReferences extends BaseReferences<
+    _$AppDatabase, $ReaderSettingsTable, ReaderSettingsRow> {
+  $$ReaderSettingsTableReferences(
+      super.$_db, super.$_table, super.$_typedResult);
+
+  static $BooksTable _bookIdTable(_$AppDatabase db) => db.books
+      .createAlias($_aliasNameGenerator(db.readerSettings.bookId, db.books.id));
+
+  $$BooksTableProcessedTableManager? get bookId {
+    final $_column = $_itemColumn<int>('book_id');
+    if ($_column == null) return null;
+    final manager = $$BooksTableTableManager($_db, $_db.books)
+        .filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_bookIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+        manager.$state.copyWith(prefetchedData: [item]));
+  }
+}
+
+class $$ReaderSettingsTableFilterComposer
+    extends Composer<_$AppDatabase, $ReaderSettingsTable> {
+  $$ReaderSettingsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get fontScale => $composableBuilder(
+      column: $table.fontScale, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get fontFamily => $composableBuilder(
+      column: $table.fontFamily, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get themeMode => $composableBuilder(
+      column: $table.themeMode, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get orientationLock => $composableBuilder(
+      column: $table.orientationLock,
+      builder: (column) => ColumnFilters(column));
+
+  $$BooksTableFilterComposer get bookId {
+    final $$BooksTableFilterComposer composer = $composerBuilder(
+        composer: this,
+        getCurrentColumn: (t) => t.bookId,
+        referencedTable: $db.books,
+        getReferencedColumn: (t) => t.id,
+        builder: (joinBuilder,
+                {$addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer}) =>
+            $$BooksTableFilterComposer(
+              $db: $db,
+              $table: $db.books,
+              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+              joinBuilder: joinBuilder,
+              $removeJoinBuilderFromRootComposer:
+                  $removeJoinBuilderFromRootComposer,
+            ));
+    return composer;
+  }
+}
+
+class $$ReaderSettingsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ReaderSettingsTable> {
+  $$ReaderSettingsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get fontScale => $composableBuilder(
+      column: $table.fontScale, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get fontFamily => $composableBuilder(
+      column: $table.fontFamily, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get themeMode => $composableBuilder(
+      column: $table.themeMode, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get orientationLock => $composableBuilder(
+      column: $table.orientationLock,
+      builder: (column) => ColumnOrderings(column));
+
+  $$BooksTableOrderingComposer get bookId {
+    final $$BooksTableOrderingComposer composer = $composerBuilder(
+        composer: this,
+        getCurrentColumn: (t) => t.bookId,
+        referencedTable: $db.books,
+        getReferencedColumn: (t) => t.id,
+        builder: (joinBuilder,
+                {$addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer}) =>
+            $$BooksTableOrderingComposer(
+              $db: $db,
+              $table: $db.books,
+              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+              joinBuilder: joinBuilder,
+              $removeJoinBuilderFromRootComposer:
+                  $removeJoinBuilderFromRootComposer,
+            ));
+    return composer;
+  }
+}
+
+class $$ReaderSettingsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ReaderSettingsTable> {
+  $$ReaderSettingsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<double> get fontScale =>
+      $composableBuilder(column: $table.fontScale, builder: (column) => column);
+
+  GeneratedColumn<String> get fontFamily => $composableBuilder(
+      column: $table.fontFamily, builder: (column) => column);
+
+  GeneratedColumn<String> get themeMode =>
+      $composableBuilder(column: $table.themeMode, builder: (column) => column);
+
+  GeneratedColumn<String> get orientationLock => $composableBuilder(
+      column: $table.orientationLock, builder: (column) => column);
+
+  $$BooksTableAnnotationComposer get bookId {
+    final $$BooksTableAnnotationComposer composer = $composerBuilder(
+        composer: this,
+        getCurrentColumn: (t) => t.bookId,
+        referencedTable: $db.books,
+        getReferencedColumn: (t) => t.id,
+        builder: (joinBuilder,
+                {$addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer}) =>
+            $$BooksTableAnnotationComposer(
+              $db: $db,
+              $table: $db.books,
+              $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+              joinBuilder: joinBuilder,
+              $removeJoinBuilderFromRootComposer:
+                  $removeJoinBuilderFromRootComposer,
+            ));
+    return composer;
+  }
+}
+
+class $$ReaderSettingsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $ReaderSettingsTable,
+    ReaderSettingsRow,
+    $$ReaderSettingsTableFilterComposer,
+    $$ReaderSettingsTableOrderingComposer,
+    $$ReaderSettingsTableAnnotationComposer,
+    $$ReaderSettingsTableCreateCompanionBuilder,
+    $$ReaderSettingsTableUpdateCompanionBuilder,
+    (ReaderSettingsRow, $$ReaderSettingsTableReferences),
+    ReaderSettingsRow,
+    PrefetchHooks Function({bool bookId})> {
+  $$ReaderSettingsTableTableManager(
+      _$AppDatabase db, $ReaderSettingsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ReaderSettingsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ReaderSettingsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ReaderSettingsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            Value<int?> bookId = const Value.absent(),
+            Value<double?> fontScale = const Value.absent(),
+            Value<String?> fontFamily = const Value.absent(),
+            Value<String?> themeMode = const Value.absent(),
+            Value<String?> orientationLock = const Value.absent(),
+          }) =>
+              ReaderSettingsCompanion(
+            id: id,
+            bookId: bookId,
+            fontScale: fontScale,
+            fontFamily: fontFamily,
+            themeMode: themeMode,
+            orientationLock: orientationLock,
+          ),
+          createCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            Value<int?> bookId = const Value.absent(),
+            Value<double?> fontScale = const Value.absent(),
+            Value<String?> fontFamily = const Value.absent(),
+            Value<String?> themeMode = const Value.absent(),
+            Value<String?> orientationLock = const Value.absent(),
+          }) =>
+              ReaderSettingsCompanion.insert(
+            id: id,
+            bookId: bookId,
+            fontScale: fontScale,
+            fontFamily: fontFamily,
+            themeMode: themeMode,
+            orientationLock: orientationLock,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (
+                    e.readTable(table),
+                    $$ReaderSettingsTableReferences(db, table, e)
+                  ))
+              .toList(),
+          prefetchHooksCallback: ({bookId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins: <
+                  T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic>>(state) {
+                if (bookId) {
+                  state = state.withJoin(
+                    currentTable: table,
+                    currentColumn: table.bookId,
+                    referencedTable:
+                        $$ReaderSettingsTableReferences._bookIdTable(db),
+                    referencedColumn:
+                        $$ReaderSettingsTableReferences._bookIdTable(db).id,
+                  ) as T;
+                }
+
+                return state;
+              },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ));
+}
+
+typedef $$ReaderSettingsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $ReaderSettingsTable,
+    ReaderSettingsRow,
+    $$ReaderSettingsTableFilterComposer,
+    $$ReaderSettingsTableOrderingComposer,
+    $$ReaderSettingsTableAnnotationComposer,
+    $$ReaderSettingsTableCreateCompanionBuilder,
+    $$ReaderSettingsTableUpdateCompanionBuilder,
+    (ReaderSettingsRow, $$ReaderSettingsTableReferences),
+    ReaderSettingsRow,
+    PrefetchHooks Function({bool bookId})>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -2263,4 +3603,6 @@ class $AppDatabaseManager {
       $$ReadingEntriesTableTableManager(_db, _db.readingEntries);
   $$HabitsTableTableManager get habits =>
       $$HabitsTableTableManager(_db, _db.habits);
+  $$ReaderSettingsTableTableManager get readerSettings =>
+      $$ReaderSettingsTableTableManager(_db, _db.readerSettings);
 }

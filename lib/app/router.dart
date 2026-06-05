@@ -11,6 +11,7 @@ import '../features/habits/domain/habit.dart';
 import '../features/habits/domain/habit_repository.dart';
 import '../features/habits/presentation/pages/habit_detail_page.dart';
 import '../features/habits/presentation/pages/habit_form_page.dart';
+import '../features/reader/presentation/pages/reader_page.dart';
 import 'home_shell.dart';
 import 'not_found_page.dart';
 
@@ -34,6 +35,9 @@ abstract final class Routes {
 
   /// `/habit/:id/edit` — edit form. Build with [habitEdit].
   static String habitEdit(int id) => '/habit/$id/edit';
+
+  /// `/reader/:id` — the FB2 reader for a book. Build with [reader].
+  static String reader(int id) => '/reader/$id';
 
   static const String settings = '/settings';
 
@@ -114,6 +118,15 @@ GoRouter buildRouter({
           final id = int.tryParse(state.pathParameters['id'] ?? '');
           if (id == null) return const NotFoundPage();
           return _HabitEditLoader(habitId: id);
+        },
+      ),
+      GoRoute(
+        path: '/reader/:id',
+        name: 'reader',
+        builder: (context, state) {
+          final id = int.tryParse(state.pathParameters['id'] ?? '');
+          if (id == null) return const NotFoundPage();
+          return ReaderPage(bookId: id);
         },
       ),
       GoRoute(

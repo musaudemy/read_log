@@ -1,12 +1,18 @@
+import 'dart:io';
+
 import 'package:get_it/get_it.dart';
+import 'package:path/path.dart' as p;
 
 import '../database/app_database.dart';
 import '../database/daos/book_dao.dart';
 import '../database/daos/habit_dao.dart';
+import '../database/daos/reader_settings_dao.dart';
 import '../database/daos/reading_entry_dao.dart';
 import '../notifications/reminder_scheduler.dart';
+import '../utils/id_generator.dart';
 import '../../features/backup/data/backup_service.dart';
 import '../../features/backup/presentation/cubit/backup_cubit.dart';
+import '../../features/books/data/book_file_store.dart';
 import '../../features/books/data/book_repository_impl.dart';
 import '../../features/books/domain/book.dart';
 import '../../features/books/domain/book_repository.dart';
@@ -20,6 +26,11 @@ import '../../features/habits/domain/habit_repository.dart';
 import '../../features/habits/presentation/cubit/habit_detail_cubit.dart';
 import '../../features/habits/presentation/cubit/habit_form_cubit.dart';
 import '../../features/habits/presentation/cubit/habits_cubit.dart';
+import '../../features/reader/data/reader_repository_impl.dart';
+import '../../features/reader/data/reader_settings_store_impl.dart';
+import '../../features/reader/domain/reader_repository.dart';
+import '../../features/reader/domain/reader_settings_store.dart';
+import '../../features/reader/presentation/cubit/reader_cubit.dart';
 import '../../features/statistics/data/statistics_repository_impl.dart';
 import '../../features/statistics/domain/statistics_repository.dart';
 import '../../features/statistics/presentation/cubit/statistics_cubit.dart';
@@ -49,20 +60,47 @@ final GetIt getIt = GetIt.instance;
 /// DateTime.now()"). [todayTotalScheduler] is the app-wide [TodayTotalCubit]'s
 /// next-midnight timer seam: production arms a real [Timer]; tests inject an
 /// inert scheduler so no real `Timer` is armed (no leaked timer).
+/// [newId] is the **id-generator seam** (ADR-7 / C2). It is wired into the
+/// [AppDatabase] **constructor** (not resolved from `getIt`) because the v2→v3
+/// migration backfills UUIDs *before* DI exists — so it must reach the DB through
+/// the open call here. Production omits it ⇒ the real [uuidV4]; a test entrypoint
+/// can inject a deterministic sequence. The same generator is also registered as
+/// a singleton so write paths that mint UUIDs at runtime share one source.
 Future<void> configureDependencies({
   AppDatabase? database,
   DateTime Function()? clock,
   MidnightScheduler? todayTotalScheduler,
   ReminderScheduler? reminderScheduler,
+  IdGenerator? newId,
+  BookFileStore? fileStore,
 }) async {
-  final db = database ?? await AppDatabase.open();
+  final idGen = newId ?? uuidV4;
+  final db = database ?? await AppDatabase.open(newId: idGen);
+  // The FB2 file store (sp-r3). Production (no injected [database]) resolves the
+  // real `<appDocs>/books/` via `path_provider`; a test that injects a [database]
+  // (and no [fileStore]) gets a `systemTemp`-rooted store so `path_provider`'s
+  // platform channel is never touched in a plain `test()` (mirrors the injected
+  // DB seam). An explicit [fileStore] always wins.
+  final store = fileStore ??
+      (database == null
+          ? await BookFileStore.open(newId: idGen)
+          : _tempBookFileStore(idGen));
   registerDatabaseDependencies(
     db,
     clock: clock,
     todayTotalScheduler: todayTotalScheduler,
     reminderScheduler: reminderScheduler,
+    newId: idGen,
+    fileStore: store,
   );
 }
+
+/// A `systemTemp`-rooted [BookFileStore] for tests that inject an in-memory DB
+/// but no explicit store — keeps the DI graph buildable without `path_provider`.
+BookFileStore _tempBookFileStore(IdGenerator newId) => BookFileStore(
+      booksDir: Directory(p.join(Directory.systemTemp.path, 'read_log_books')),
+      newId: newId,
+    );
 
 /// Registers the [db] and everything that composes it as singletons.
 ///
@@ -82,12 +120,23 @@ void registerDatabaseDependencies(
   DateTime Function()? clock,
   MidnightScheduler? todayTotalScheduler,
   ReminderScheduler? reminderScheduler,
+  IdGenerator? newId,
+  BookFileStore? fileStore,
 }) {
   // One app-wide clock for every "today"-dependent collaborator (parent
   // contract: no hidden DateTime.now()). Production ⇒ the real wall clock.
   final nowFn = clock ?? DateTime.now;
+  // The app-wide id-generator seam (ADR-7). The DB already received this via its
+  // constructor (the migration path); registering it makes the same generator
+  // available to runtime write paths (e.g. minting a UUID on import — sp-r3).
+  final idGen = newId ?? uuidV4;
+  // The FB2 file store (sp-r3). Defaulted to a `systemTemp`-rooted store when a
+  // test registers directly without one (no `path_provider` access).
+  final store = fileStore ?? _tempBookFileStore(idGen);
   getIt
     ..registerSingleton<AppDatabase>(db)
+    ..registerSingleton<IdGenerator>(idGen)
+    ..registerSingleton<BookFileStore>(store)
     ..registerSingleton<ReminderScheduler>(
       reminderScheduler ?? LocalNotificationsReminderScheduler(clock: nowFn),
       dispose: (scheduler) => scheduler.dispose(),
@@ -97,12 +146,18 @@ void registerDatabaseDependencies(
       () => getIt<AppDatabase>().readingEntryDao,
     )
     ..registerLazySingleton<HabitDao>(() => getIt<AppDatabase>().habitDao)
+    ..registerLazySingleton<ReaderSettingsDao>(
+      () => getIt<AppDatabase>().readerSettingsDao,
+    )
     ..registerLazySingleton<BookRepository>(
       () => BookRepositoryImpl(
         getIt<AppDatabase>(),
         getIt<BookDao>(),
         getIt<ReadingEntryDao>(),
         getIt<ReminderScheduler>(),
+        getIt<BookFileStore>(),
+        newId: getIt<IdGenerator>(),
+        clock: nowFn,
       ),
     )
     ..registerLazySingleton<HabitRepository>(
@@ -117,6 +172,19 @@ void registerDatabaseDependencies(
         getIt<BookDao>(),
         getIt<ReadingEntryDao>(),
       ),
+    )
+    // ---- Reader (sp-r6) ---------------------------------------------------
+    // The reader depends only on these interfaces (AC-R19). The repository
+    // wraps BookDao (book row + bookmark write) + the FB2 file store; the
+    // settings store wraps the sp-r1 ReaderSettingsDao (global+per-book merge).
+    ..registerLazySingleton<ReaderRepository>(
+      () => ReaderRepositoryImpl(
+        getIt<BookDao>(),
+        getIt<BookFileStore>(),
+      ),
+    )
+    ..registerLazySingleton<ReaderSettingsStore>(
+      () => ReaderSettingsStoreImpl(getIt<ReaderSettingsDao>()),
     )
     // ---- Backup (SP-10) ---------------------------------------------------
     // Export/import service over the one DB + DAOs; a lazy singleton (stateless
@@ -180,6 +248,16 @@ void registerDatabaseDependencies(
     // app-wide clock so its day/week/month range matches "today".
     ..registerFactory<StatisticsCubit>(
       () => StatisticsCubit(getIt<StatisticsRepository>(), clock: nowFn),
+    )
+    // The reader cubit: a FACTORY (fresh per /reader/:id route). Uses the
+    // app-wide clock as its bookmark-persist-throttle seam (no hidden now()).
+    // open(bookId) is called by ReaderPage after creation.
+    ..registerFactory<ReaderCubit>(
+      () => ReaderCubit(
+        repository: getIt<ReaderRepository>(),
+        settingsStore: getIt<ReaderSettingsStore>(),
+        clock: nowFn,
+      ),
     )
     // ---- Habits feature cubits (factories — fresh per screen) -------------
     // The Habits tab list. Takes the ReadingEntryDao directly so it owns the

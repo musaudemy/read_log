@@ -41,6 +41,7 @@ void main() {
       bookDao,
       entryDao,
       const NoopReminderScheduler(),
+      tempBookFileStore(),
     );
   });
 
@@ -189,6 +190,7 @@ void main() {
         _ThrowingOnBookUpdateDao(db),
         entryDao,
         const NoopReminderScheduler(),
+        tempBookFileStore(),
       );
 
       final result = await throwingRepo.updateCurrentPage(id, 60, now: today);

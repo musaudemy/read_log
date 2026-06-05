@@ -2,6 +2,7 @@ import '../../../core/notifications/reminder_scheduler.dart';
 import '../../../core/utils/result.dart';
 import 'book.dart';
 import 'book_reading_entry.dart';
+import 'import_preview.dart';
 
 /// The books data contract consumed by the presentation layer.
 ///
@@ -71,4 +72,52 @@ abstract interface class BookRepository {
     int newPage, {
     required DateTime now,
   });
+
+  // ---- FB2 reader / library (v3) -------------------------------------------
+  //
+  // The **frozen** v3 write surface (C8 / L12): added here in sp-r1 so r3/r5/r7
+  // build on a stable contract and `test/helpers/mocks.dart` is updated exactly
+  // once. The implementations land in their owning subplans (import → r3,
+  // reset → r7); the sp-r1 stubs throw [UnimplementedError]. `addBook` /
+  // `updateBook` remain for now — their manual-UI callers (and these methods'
+  // removal) are deleted in r5, not here (additive sequencing rule).
+  //
+  // The original sp-r1 single-step `importBook` is replaced (architect-approved
+  // refinement, micro-plan) by the **two-step** flow `previewImport` →
+  // `commitImport` so the UI (r5) can prompt for missing metadata *between*
+  // parsing and the DB write. This still forbids any manual type-your-own-book
+  // path (AC-R6); it only splits the import into parse-then-commit.
+
+  /// **Step 1** of an import (no DB or file-store write): reads the bytes at
+  /// [pickedPath], parses the FB2 (mapping a fatal parse to a typed failure —
+  /// AC-PARSE-ROBUST), computes the sha256 content hash, and checks for an
+  /// **existing** book with the same hash **before any copy** (AC-R3 / Eng 6A) —
+  /// returning its id as [ImportPreview.duplicateBookId].
+  ///
+  /// On success returns the [ImportPreview] (parsed metadata + its missing
+  /// fields, `totalChars`, the hash, and whether the file is a duplicate). The
+  /// caller (r5) prompts for any [Fb2MissingField]s then calls [commitImport].
+  Future<Result<ImportPreview>> previewImport(String pickedPath);
+
+  /// **Step 2** of an import: copies the FB2 file at [pickedPath] into
+  /// app-private storage, then inserts a single linked book row (`format:'fb2'`,
+  /// `filePath`, `fileHash`, `totalChars`, `totalPages` derived from
+  /// `totalChars`, a fresh `uuid`) using the [resolved] metadata.
+  ///
+  /// The copied file is **rolled back** (deleted) if the row insert throws, so a
+  /// failure never leaves an orphan file (AC-R1 consistency / Eng 6A). On
+  /// success returns the new book id. [hash] is the content hash carried from
+  /// [previewImport] (computed once).
+  Future<Result<int>> commitImport({
+    required String pickedPath,
+    required BookMetadata resolved,
+    required int totalChars,
+    required String hash,
+  });
+
+  /// Resets a book for a deliberate re-read (AC-R15): inside one transaction,
+  /// deletes its reading entries and resets `confirmedOffset` / `bookmarkOffset`
+  /// / `currentPage` to the baseline and clears `finishedAt`. Implemented in
+  /// sp-r7.
+  Future<Result<void>> resetReadingProgress(int bookId);
 }

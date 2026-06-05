@@ -78,6 +78,7 @@ void main() {
       bookDao,
       entryDao,
       const NoopReminderScheduler(),
+      tempBookFileStore(),
     );
     habitRepo = HabitRepositoryImpl(habitDao, entryDao, clock: () => clock);
     scheduler = MockReminderScheduler();

@@ -52,6 +52,40 @@ final class BackupFailure extends Failure {
   const BackupFailure(super.message, {super.cause});
 }
 
+/// An FB2 **import** failed before (or instead of) a row being written: the
+/// picked file could not be read, was not a valid FB2 book (a fatal parse), or
+/// the copy/insert step failed (sp-r3).
+///
+/// Raised on the import path so the library UI shows a friendly message instead
+/// of a raw `Fb2ParseException` / `FileSystemException` / Drift error. The whole
+/// flow is consistent: a failure here means no orphan file and no row were left
+/// behind (TC-R3-IMPORT-005/008).
+final class ImportFailure extends Failure {
+  const ImportFailure(super.message, {super.cause});
+}
+
+/// The backing FB2 file for a book is **gone** — its app-private copy was
+/// deleted out-of-band (manual sandbox wipe, a botched OS migration) so a
+/// resolve/open finds nothing on disk (sp-r3 / Eng 6C).
+///
+/// Surfaced as a typed failure (never a raw `FileSystemException`) so the
+/// library/reader can show a friendly "this book's file is missing" state and
+/// offer re-import instead of crashing.
+final class BookFileMissingFailure extends Failure {
+  const BookFileMissingFailure(super.message, {super.cause});
+
+  /// Builds the failure for a missing file at [relPath] with a default,
+  /// XML/path-safe friendly message (the raw path is kept on [cause] only).
+  factory BookFileMissingFailure.forPath(
+    String relPath, {
+    Object? cause,
+  }) =>
+      BookFileMissingFailure(
+        "This book's file is missing. Try importing it again.",
+        cause: cause ?? relPath,
+      );
+}
+
 /// A validation failure: user input violated a rule before any write was
 /// attempted (e.g. empty title, `totalPages <= 0`, page out of range).
 ///

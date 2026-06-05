@@ -39,6 +39,12 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   Future<BookRow?> getById(int id) =>
       (select(books)..where((b) => b.id.equals(id))).getSingleOrNull();
 
+  /// One-shot read of the first book whose `fileHash` matches [hash], or `null`.
+  /// Backs the import dedupe-by-content-hash check (AC-R3): a re-import of the
+  /// same bytes is detected **before** any file copy or row insert (sp-r3).
+  Future<BookRow?> findByFileHash(String hash) =>
+      (select(books)..where((b) => b.fileHash.equals(hash))).getSingleOrNull();
+
   /// One-shot read of every book row, ordered by id ascending. Used by the
   /// backup export to serialize all books (SP-10 / AC-19).
   Future<List<BookRow>> getAllBooks() =>

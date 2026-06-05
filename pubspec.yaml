@@ -50,6 +50,25 @@ dependencies:
   sqlite3_flutter_libs: ^0.5.42
   path_provider: ^2.1.5
   path: ^1.9.0
+  # uuid — client-generated UUID v4 identity for sync-ready rows (ADR-7). Already
+  # pulled transitively (drift → … → uuid); promoted to a direct dependency so
+  # the id-generator seam (`core/utils/id_generator.dart`) can depend on it
+  # explicitly. The version constraint matches the already-locked transitive
+  # resolution, so `pub get` does NOT perturb the analyzer-7 / test pin.
+  uuid: ^4.5.1
+  # crypto — sha256 content hashing for FB2 import dedupe (AC-R3,
+  # `features/books/data/book_file_store.dart`). Already pulled transitively
+  # (drift → … → crypto); promoted to a direct dependency so the file store can
+  # depend on it explicitly. The `^3.0.7` constraint matches the already-locked
+  # transitive resolution, so `pub get` does NOT perturb the analyzer-7 / test
+  # pin or the drift line (sp-r3 / Eng Review).
+  crypto: ^3.0.7
+  # xml — pure-Dart XML parser backing the FB2 reader (`core/fb2/fb2_parser.dart`).
+  # Already pulled transitively (drift → … → xml); promoted to a direct dependency
+  # so the pure FB2 parser can depend on it explicitly. The `^6.5.0` constraint
+  # matches the already-locked transitive resolution, so `pub get` does NOT
+  # perturb the analyzer-7 / test pin or the drift line (sp-r2 / Eng Review).
+  xml: ^6.5.0
   # fl_chart pinned to 0.69.2: 0.70.0+ migrated to Flutter 3.27's Color API
   # (`Color.withValues` / `Color.a`), which does NOT compile on the SP-01
   # SDK-pinned Flutter 3.24.2. 0.69.2 is the latest line that still uses

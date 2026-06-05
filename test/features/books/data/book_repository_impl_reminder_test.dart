@@ -26,7 +26,13 @@ void main() {
     entryDao = db.readingEntryDao;
     scheduler = MockReminderScheduler();
     when(() => scheduler.cancelBookReminder(any())).thenAnswer((_) async {});
-    repo = BookRepositoryImpl(db, bookDao, entryDao, scheduler);
+    repo = BookRepositoryImpl(
+      db,
+      bookDao,
+      entryDao,
+      scheduler,
+      tempBookFileStore(),
+    );
   });
 
   tearDown(() async => db.close());

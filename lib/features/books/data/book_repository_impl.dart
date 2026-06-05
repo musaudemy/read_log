@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
@@ -5,14 +6,20 @@ import 'package:drift/drift.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/database/daos/book_dao.dart';
 import '../../../core/database/daos/reading_entry_dao.dart';
+import '../../../core/fb2/fb2_document.dart';
+import '../../../core/fb2/fb2_parser.dart';
+import '../../../core/fb2/synthetic_pages.dart';
 import '../../../core/notifications/reminder_scheduler.dart';
 import '../../../core/progress/progress_engine.dart';
 import '../../../core/utils/date_x.dart';
 import '../../../core/utils/failures.dart';
+import '../../../core/utils/id_generator.dart';
 import '../../../core/utils/result.dart';
 import '../domain/book.dart';
 import '../domain/book_reading_entry.dart';
 import '../domain/book_repository.dart';
+import '../domain/import_preview.dart';
+import 'book_file_store.dart';
 
 /// Drift-backed [BookRepository].
 ///
@@ -27,15 +34,31 @@ class BookRepositoryImpl implements BookRepository {
     this._bookDao,
     this._entryDao,
     this._reminderScheduler,
-  );
+    this._fileStore, {
+    IdGenerator newId = uuidV4,
+    DateTime Function() clock = DateTime.now,
+  })  : _newId = newId,
+        _clock = clock;
 
   final AppDatabase _db;
   final BookDao _bookDao;
   final ReadingEntryDao _entryDao;
 
+  /// The app-wide "now" seam (parent contract: no hidden `DateTime.now()`).
+  /// Used to stamp an imported book's `createdAt` deterministically under test.
+  final DateTime Function() _clock;
+
   /// The reminder seam (SP-H4): deleting a book cancels its OS reminder so a
   /// stale notification can never deep-link to a removed book (R-4).
   final ReminderScheduler _reminderScheduler;
+
+  /// The FB2 file lifecycle seam (sp-r3): copies imported files into app-private
+  /// storage, hashes for dedupe, resolves/deletes them.
+  final BookFileStore _fileStore;
+
+  /// The id seam (ADR-7): mints the client-generated UUID stamped on a freshly
+  /// imported book row (the same generator the migration backfill uses).
+  final IdGenerator _newId;
 
   // ---- Reads (reactive) -----------------------------------------------------
 
@@ -129,12 +152,25 @@ class BookRepositoryImpl implements BookRepository {
   @override
   Future<Result<void>> deleteBook(int id) async {
     try {
+      // Capture the backing file path BEFORE the row is gone (the file is
+      // removed only AFTER a successful row delete — Eng 6B).
+      final filePath = (await _bookDao.getById(id))?.filePath;
+
       await _bookDao.deleteBook(id);
+
       // Cancel-on-delete (R-4): drop any scheduled reminder so it can't fire and
       // deep-link to a book that no longer exists. Idempotent — safe even if the
       // book had no reminder. Done after the row is gone so a delete failure
       // leaves the (still-valid) reminder intact.
       await _reminderScheduler.cancelBookReminder(id);
+
+      // Delete the backing FB2 file LAST (after the row + reminder are gone), so
+      // a row-delete failure never strands a book without its file (Eng 6B). The
+      // store's delete is idempotent — a missing/legacy (null path) file is a
+      // no-op (TC-R3-IMPORT-006).
+      if (filePath != null) {
+        await _fileStore.delete(filePath);
+      }
       return const Result.success(null);
     } catch (error) {
       return Result.failure(DatabaseFailure.from(error));
@@ -237,6 +273,121 @@ class BookRepositoryImpl implements BookRepository {
     } catch (error) {
       return Result.failure(DatabaseFailure.from(error));
     }
+  }
+
+  // ---- FB2 reader / library (v3) — import flow (sp-r3) ---------------------
+
+  /// See [BookRepository.previewImport]. Reads + parses + hashes the picked file
+  /// and checks the dedupe-by-hash **before any copy** (Eng 6A / AC-R3); no DB or
+  /// file-store write happens here.
+  @override
+  Future<Result<ImportPreview>> previewImport(String pickedPath) async {
+    final List<int> bytes;
+    try {
+      bytes = await File(pickedPath).readAsBytes();
+    } catch (error) {
+      return const Result.failure(
+        ImportFailure('That file could not be read.'),
+      );
+    }
+
+    final Fb2Document doc;
+    try {
+      doc = Fb2Parser.parse(bytes);
+    } on Fb2ParseException catch (e) {
+      // Map the typed, XML-free parse message to an import failure (no file
+      // copied, no row inserted — TC-R3-IMPORT-008 / AC-PARSE-ROBUST).
+      return Result.failure(ImportFailure(e.message, cause: e.cause));
+    }
+
+    // Hash ONCE here (carried into commitImport so the copy step never re-hashes).
+    final hash = BookFileStore.hashBytes(bytes);
+
+    // Dedupe-by-content-hash BEFORE any copy (Eng 6A / AC-R3): a re-import of the
+    // same bytes — regardless of source filename — surfaces the existing book id.
+    int? duplicateId;
+    try {
+      duplicateId = (await _bookDao.findByFileHash(hash))?.id;
+    } catch (error) {
+      return Result.failure(DatabaseFailure.from(error));
+    }
+
+    return Result.success(
+      ImportPreview(
+        pickedPath: pickedPath,
+        metadata: doc.metadata,
+        totalChars: doc.totalChars,
+        hash: hash,
+        hasCover: doc.coverId != null,
+        duplicateBookId: duplicateId,
+      ),
+    );
+  }
+
+  /// See [BookRepository.commitImport]. Copies the file into app-private storage,
+  /// then inserts the linked book row; **rolls back the copied file** if the
+  /// insert throws so no orphan file is ever left (Eng 6A / TC-R3-IMPORT-005).
+  @override
+  Future<Result<int>> commitImport({
+    required String pickedPath,
+    required BookMetadata resolved,
+    required int totalChars,
+    required String hash,
+  }) async {
+    // 1. Read the picked bytes (the file may have vanished since the preview).
+    final List<int> bytes;
+    try {
+      bytes = await File(pickedPath).readAsBytes();
+    } catch (error) {
+      return const Result.failure(
+        ImportFailure('That file could not be read.'),
+      );
+    }
+
+    // 2. Copy into app-private storage (returns the stored rel path; the hash it
+    //    recomputes equals the carried `hash`).
+    final String relPath;
+    try {
+      relPath = (await _fileStore.store(bytes)).relPath;
+    } catch (error) {
+      return const Result.failure(
+        ImportFailure('Could not save the book file.'),
+      );
+    }
+
+    // 3. Insert the linked row. If this throws, roll the copied file back so the
+    //    copy-then-insert order never leaves an orphan file (Eng 6A).
+    try {
+      final id = await _bookDao.insertBook(
+        BooksCompanion.insert(
+          title: resolved.title,
+          author: Value(resolved.author),
+          // `totalPages` is DERIVED from `totalChars` (never hand-entered —
+          // AC-R6); the synthetic-page engine is the single home of the math.
+          totalPages: SyntheticPages.totalPages(totalChars),
+          createdAt: _clock(),
+          uuid: Value(_newId()),
+          format: const Value('fb2'),
+          filePath: Value(relPath),
+          fileHash: Value(hash),
+          totalChars: Value(totalChars),
+          seriesName: Value(resolved.seriesName),
+          seriesIndex: Value(resolved.seriesIndex),
+        ),
+      );
+      return Result.success(id);
+    } catch (error) {
+      // Orphan avoidance: the row insert failed → remove the file we just copied
+      // so the library is left exactly as it was (no orphan file, no row).
+      await _fileStore.delete(relPath);
+      return Result.failure(DatabaseFailure.from(error));
+    }
+  }
+
+  @override
+  Future<Result<void>> resetReadingProgress(int bookId) {
+    // Implemented in sp-r7 (transactional entry wipe + offset/finished reset).
+    throw UnimplementedError('resetReadingProgress is implemented in sp-r7');
   }
 
   // ---- Mapping --------------------------------------------------------------

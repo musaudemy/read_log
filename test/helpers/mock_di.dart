@@ -8,9 +8,11 @@
 // the isolate alive), so the shell/router tests register the real cubits over
 // mock repos instead — fully deterministic, no hang.
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:read_log/core/database/daos/reading_entry_dao.dart';
 import 'package:read_log/core/di/locator.dart';
+import 'package:read_log/core/fb2/fb2_document.dart';
 import 'package:read_log/core/notifications/reminder_scheduler.dart';
 import 'package:read_log/core/utils/result.dart';
 import 'package:read_log/features/backup/data/backup_service.dart';
@@ -28,6 +30,11 @@ import 'package:read_log/features/habits/domain/habit_repository.dart';
 import 'package:read_log/features/habits/presentation/cubit/habit_detail_cubit.dart';
 import 'package:read_log/features/habits/presentation/cubit/habit_form_cubit.dart';
 import 'package:read_log/features/habits/presentation/cubit/habits_cubit.dart';
+import 'package:read_log/features/reader/domain/reader_book.dart';
+import 'package:read_log/features/reader/domain/reader_repository.dart';
+import 'package:read_log/features/reader/domain/reader_settings.dart';
+import 'package:read_log/features/reader/domain/reader_settings_store.dart';
+import 'package:read_log/features/reader/presentation/cubit/reader_cubit.dart';
 import 'package:read_log/features/statistics/domain/statistics_repository.dart';
 import 'package:read_log/features/statistics/presentation/cubit/statistics_cubit.dart';
 import 'package:read_log/features/statistics/presentation/cubit/today_total_cubit.dart';
@@ -141,6 +148,32 @@ MockDi registerMockDi({
       .thenAnswer((_) async => const <BookPages>[]);
   when(() => statsRepo.currentStreak(any())).thenAnswer((_) async => 0);
 
+  // ---- ReaderRepository + ReaderSettingsStore (sp-r6 /reader/:id) -----------
+  // Seeded so the /reader/:id route builds; the parse seam is a fake document so
+  // no isolate spawns and the reader renders a (tiny) canvas in widget tests.
+  final readerRepo = MockReaderRepository();
+  final readerSettingsStore = MockReaderSettingsStore();
+  final seededReaderBook = ReaderBook(
+    id: getBook?.id ?? 1,
+    title: getBook?.title ?? 'Dune',
+    author: getBook?.author ?? 'Frank Herbert',
+    filePath: 'book.fb2',
+    totalChars: 3000,
+    bookmarkOffset: 0,
+  );
+  when(() => readerRepo.getReaderBook(any()))
+      .thenAnswer((_) async => seededReaderBook);
+  when(() => readerRepo.readBookBytes(any()))
+      .thenAnswer((_) async => Uint8List.fromList(const [1]));
+  when(() => readerRepo.saveBookmark(any(), any())).thenAnswer((_) async {});
+  when(() => readerSettingsStore.effectiveFor(any()))
+      .thenAnswer((_) async => ReaderSettings.defaults);
+  when(() => readerSettingsStore.watchEffectiveFor(any()))
+      .thenAnswer((_) => const Stream<ReaderSettings>.empty());
+  when(() => readerSettingsStore.saveForBook(any(), any()))
+      .thenAnswer((_) async {});
+  when(() => readerSettingsStore.saveGlobal(any())).thenAnswer((_) async {});
+
   // ---- HabitRepository + ReadingEntryDao (Habits tab + detail/edit) ---------
   // Seeded so the shell's Habits tab renders (empty list → empty state). The
   // ONE shared per-day totals stream (P-1) is the entryDao's; seed it empty.
@@ -191,6 +224,27 @@ MockDi registerMockDi({
     )
     ..registerFactory<StatisticsCubit>(
       () => StatisticsCubit(getIt<StatisticsRepository>(), clock: mockToday),
+    )
+    // The reader cubit (sp-r6): a factory over the mock reader interfaces, with
+    // a fake parse runner (an empty document) so widget tests never spawn an
+    // isolate and the reader resolves a Loaded state synchronously.
+    ..registerLazySingleton<ReaderRepository>(() => readerRepo)
+    ..registerLazySingleton<ReaderSettingsStore>(() => readerSettingsStore)
+    ..registerFactory<ReaderCubit>(
+      () => ReaderCubit(
+        repository: getIt<ReaderRepository>(),
+        settingsStore: getIt<ReaderSettingsStore>(),
+        parseRunner: (bytes, {required timeout}) async => const Fb2Document(
+          metadata: Fb2Metadata(),
+          nodes: [
+            Fb2Paragraph(charOffset: 0, runs: [Fb2InlineRun('Hello.')]),
+          ],
+          toc: [],
+          binaries: {},
+          totalChars: 3000,
+        ),
+        clock: mockToday,
+      ),
     )
     ..registerLazySingleton<TodayTotalCubit>(
       () => TodayTotalCubit(

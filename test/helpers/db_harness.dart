@@ -3,11 +3,16 @@
 // Builds a fresh `AppDatabase(NativeDatabase.memory())` per test — a REAL
 // database, no mocks — so SQL, the UNIQUE constraint, FK cascade and
 // transactions are all exercised. `tearDown` must close it.
+import 'dart:io';
+
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:path/path.dart' as p;
 import 'package:read_log/core/database/app_database.dart';
 import 'package:read_log/core/database/daos/book_dao.dart';
 import 'package:read_log/core/database/daos/habit_dao.dart';
+import 'package:read_log/core/utils/id_generator.dart';
+import 'package:read_log/features/books/data/book_file_store.dart';
 
 /// Builds a fresh in-memory [AppDatabase]. Caller closes it in `tearDown`.
 ///
@@ -17,6 +22,19 @@ import 'package:read_log/core/database/daos/habit_dao.dart';
 AppDatabase newTestDatabase() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   return AppDatabase.forTesting(NativeDatabase.memory());
+}
+
+/// Builds a throwaway [BookFileStore] rooted at a fresh `systemTemp` dir for
+/// repo specs that construct a [BookRepositoryImpl] but do NOT exercise the
+/// import file path (so they need a non-null store collaborator without touching
+/// `path_provider`). Import specs build their own store over a tracked temp dir
+/// they tear down; this one is left to the OS temp reaper.
+BookFileStore tempBookFileStore({IdGenerator newId = uuidV4}) {
+  final dir = Directory.systemTemp.createTempSync('readlog_books_');
+  return BookFileStore(
+    booksDir: Directory(p.join(dir.path, 'books')),
+    newId: newId,
+  );
 }
 
 /// Asserts `PRAGMA foreign_keys` is actually ON (cascade depends on it).
