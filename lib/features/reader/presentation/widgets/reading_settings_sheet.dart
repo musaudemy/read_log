@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/theme/theme.dart';
+import '../../../../core/widgets/widgets.dart';
 import '../cubit/reader_cubit.dart';
 
 /// Opens the full per-book reading-settings sheet (design-spec B.4) over the
@@ -25,6 +26,28 @@ Future<void> showReadingSettingsSheet(
   );
 }
 
+/// Confirms then runs the destructive **reset reading progress** action
+/// (design-spec D.1 / CEO ruling 4.5). Uses `confirmDestructive(...)` verbatim
+/// with the mandated blast-radius copy (interpolating the book [title]); on
+/// confirm, calls [ReaderCubit.resetProgress] (transactional — AC-R15). A
+/// scrim/back dismiss is a no-op (the helper's contract).
+Future<void> _confirmReset(
+  BuildContext context,
+  ReaderCubit cubit,
+  String title,
+) async {
+  final ok = await confirmDestructive(
+    context,
+    title: 'Reset reading progress?',
+    message: 'This clears all reading history for "$title" and its past '
+        'contribution to your stats and streak. You\'ll start this book from '
+        "the beginning. This can't be undone.",
+    confirmLabel: 'Reset',
+    cancelLabel: 'Cancel',
+  );
+  if (ok) await cubit.resetProgress();
+}
+
 class _ReadingSettingsSheet extends StatelessWidget {
   const _ReadingSettingsSheet();
 
@@ -37,7 +60,10 @@ class _ReadingSettingsSheet extends StatelessWidget {
         final cubit = context.read<ReaderCubit>();
         final settings = state.settings;
 
-        return Padding(
+        // Scrollable so the full controls list (incl. the reset row) never
+        // overflows on a short screen / large text scale — the sheet grows then
+        // scrolls instead of clipping.
+        return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(
             AppSpacing.lg,
             0,
@@ -148,6 +174,23 @@ class _ReadingSettingsSheet extends StatelessWidget {
                 title: const Text('Lock orientation'),
                 value: settings.orientationLock,
                 onChanged: (_) => cubit.toggleOrientationLock(),
+              ),
+              const Divider(),
+              // Reset reading progress — the deliberate re-read escape hatch,
+              // gated by confirmDestructive with the CEO-4.5 blast-radius copy
+              // (design-spec D.1 / AC-R15).
+              ListTile(
+                key: const Key('reader_settings_reset'),
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  Icons.restart_alt,
+                  color: theme.colorScheme.error,
+                ),
+                title: Text(
+                  'Reset reading progress',
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+                onTap: () => _confirmReset(context, cubit, state.book.title),
               ),
               const Divider(),
               // Use-as-default affordance (writes the global row).

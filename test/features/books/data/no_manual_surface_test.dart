@@ -82,6 +82,115 @@ void main() {
     });
   });
 
+  group('TC-R5-NOMAN — manual surface REMOVED (AC-R6)', () {
+    test(
+        'TC-R5-NOMAN-001: no manual create/edit form files or routes; the FAB '
+        'triggers IMPORT, not a manual form', () {
+      // The manual form page + its fields + cubit are deleted.
+      for (final removed in const [
+        'lib/features/books/presentation/pages/book_form_page.dart',
+        'lib/features/books/presentation/widgets/book_form_fields.dart',
+        'lib/features/books/presentation/cubit/book_form_cubit.dart',
+        'lib/features/books/presentation/cubit/book_form_state.dart',
+        'lib/features/books/presentation/pages/books_list_page.dart',
+        'lib/features/books/presentation/widgets/book_tile.dart',
+      ]) {
+        expect(
+          File(_repoPath(removed)).existsSync(),
+          isFalse,
+          reason: '$removed must be deleted (AC-R6 manual-entry removal)',
+        );
+      }
+
+      // The router declares NO /book/new or /book/:id/edit manual form route.
+      // Match the route-DECLARATION form (a quoted GoRoute `path:`), not a bare
+      // substring — the file's doc comment legitimately *names* the absent routes
+      // in backticks ("there is no `/book/new` / `/book/:id/edit` route"), so a
+      // naive `contains` would false-positive on that explanatory prose.
+      final router = File(_repoPath('lib/app/router.dart')).readAsStringSync();
+      expect(router.contains("'/book/new'"), isFalse);
+      expect(router.contains("'/book/:id/edit'"), isFalse);
+      expect(router.contains('BookFormPage'), isFalse);
+
+      // The library FAB triggers the import funnel (ImportCubit.pickAndImport),
+      // never a manual form route.
+      final page = File(
+        _repoPath('lib/features/books/presentation/pages/bookshelf_page.dart'),
+      ).readAsStringSync();
+      expect(page.contains('import_book_fab'), isTrue);
+      expect(page.contains('pickAndImport'), isTrue);
+      expect(page.contains('/book/new'), isFalse);
+    });
+
+    test(
+        'TC-R5-NOMAN-002: no manual current-page editor (progress_editor / '
+        'ProgressUpdateCubit removed)', () {
+      for (final removed in const [
+        'lib/features/books/presentation/widgets/progress_editor.dart',
+        'lib/features/books/presentation/cubit/progress_update_cubit.dart',
+        'lib/features/books/presentation/cubit/progress_update_state.dart',
+      ]) {
+        expect(
+          File(_repoPath(removed)).existsSync(),
+          isFalse,
+          reason: '$removed must be deleted (no manual page entry — AC-R6)',
+        );
+      }
+
+      // The read-only detail page has no page-typing surface — it opens the
+      // reader / resets / deletes only.
+      final detail = File(
+        _repoPath(
+          'lib/features/books/presentation/pages/book_detail_page.dart',
+        ),
+      ).readAsStringSync();
+      expect(detail.contains('ProgressEditor'), isFalse);
+      expect(detail.contains('ProgressUpdateCubit'), isFalse);
+      expect(detail.contains('open_reader_action'), isTrue);
+    });
+
+    test(
+        'TC-R5-NOMAN-002b: BookRepository interface exposes NO addBook/updateBook '
+        'manual write surface (import + reset only)', () {
+      final src = File(
+        _repoPath('lib/features/books/domain/book_repository.dart'),
+      ).readAsStringSync();
+      // No manual create/edit methods on the frozen interface.
+      expect(
+        RegExp(r'\baddBook\s*\(').hasMatch(src),
+        isFalse,
+        reason: 'addBook removed from the interface (AC-R6)',
+      );
+      expect(
+        RegExp(r'\bResult<void>>\s+updateBook\b').hasMatch(src),
+        isFalse,
+        reason: 'updateBook removed from the interface (AC-R6)',
+      );
+      // The surviving write surface is import + reset + the reader-driven update.
+      expect(src.contains('previewImport'), isTrue);
+      expect(src.contains('commitImport'), isTrue);
+      expect(src.contains('resetReadingProgress'), isTrue);
+      expect(src.contains('updateCurrentPage'), isTrue);
+    });
+
+    test(
+        'TC-R5-INTENT-001: AndroidManifest declares a .fb2 VIEW/SEND '
+        'intent-filter (AC-IMPORT-INTENT)', () {
+      final manifest = File(
+        _repoPath('android/app/src/main/AndroidManifest.xml'),
+      ).readAsStringSync();
+      expect(manifest.contains('android.intent.action.VIEW'), isTrue);
+      expect(manifest.contains('android.intent.action.SEND'), isTrue);
+      // The .fb2 path-pattern net (so "Open with → ReadLog" routes .fb2 files).
+      // Android `pathPattern` escapes the literal dot as `\\.` (a backslash that
+      // is itself written `\\` in the XML attribute), so the file literally holds
+      // `.*\\.fb2` — assert that exact, correct form (a single-backslash probe
+      // would miss the well-formed manifest).
+      expect(manifest.contains(r'.*\\.fb2'), isTrue);
+      expect(manifest.contains('android:pathPattern'), isTrue);
+    });
+  });
+
   group('architecture guards (AC-R19)', () {
     test('TC-R1-NOMAN-003 books/habits domain layers import no Drift', () {
       final domainDirs = [

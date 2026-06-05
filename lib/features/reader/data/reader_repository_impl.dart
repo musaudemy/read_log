@@ -29,6 +29,7 @@ class ReaderRepositoryImpl implements ReaderRepository {
       filePath: row.filePath,
       totalChars: row.totalChars,
       bookmarkOffset: row.bookmarkOffset,
+      confirmedOffset: row.confirmedOffset,
     );
   }
 
@@ -48,5 +49,12 @@ class ReaderRepositoryImpl implements ReaderRepository {
   Future<void> saveBookmark(int bookId, int charOffset) => _bookDao.updateById(
         bookId,
         BooksCompanion(bookmarkOffset: Value(charOffset)),
+      );
+
+  @override
+  Future<void> saveConfirmedOffset(int bookId, int charOffset) =>
+      _bookDao.updateById(
+        bookId,
+        BooksCompanion(confirmedOffset: Value(charOffset)),
       );
 }

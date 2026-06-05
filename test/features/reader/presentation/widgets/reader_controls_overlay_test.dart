@@ -26,6 +26,7 @@ void main() {
 
   late MockReaderRepository repo;
   late MockReaderSettingsStore settingsStore;
+  late MockBookRepository bookRepo;
   final document = Fb2Parser.parseString(fb2WarAndPeace());
 
   const book = ReaderBook(
@@ -40,10 +41,12 @@ void main() {
   setUp(() {
     repo = MockReaderRepository();
     settingsStore = MockReaderSettingsStore();
+    bookRepo = MockBookRepository();
     when(() => repo.getReaderBook(any())).thenAnswer((_) async => book);
     when(() => repo.readBookBytes(any()))
         .thenAnswer((_) async => Uint8List.fromList(const [1]));
     when(() => repo.saveBookmark(any(), any())).thenAnswer((_) async {});
+    when(() => repo.saveConfirmedOffset(any(), any())).thenAnswer((_) async {});
     when(() => settingsStore.effectiveFor(any()))
         .thenAnswer((_) async => ReaderSettings.defaults);
     when(() => settingsStore.watchEffectiveFor(any()))
@@ -56,6 +59,7 @@ void main() {
   ReaderCubit makeCubit() => ReaderCubit(
         repository: repo,
         settingsStore: settingsStore,
+        bookRepository: bookRepo,
         parseRunner: (b, {required timeout}) async => document,
         clock: () => DateTime(2026, 6, 5, 9),
       );

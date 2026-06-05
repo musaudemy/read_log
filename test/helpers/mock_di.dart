@@ -20,10 +20,9 @@ import 'package:read_log/features/backup/presentation/cubit/backup_cubit.dart';
 import 'package:read_log/features/books/domain/book.dart';
 import 'package:read_log/features/books/domain/book_reading_entry.dart';
 import 'package:read_log/features/books/domain/book_repository.dart';
-import 'package:read_log/features/books/presentation/cubit/book_form_cubit.dart';
 import 'package:read_log/features/books/presentation/cubit/book_reminder_cubit.dart';
-import 'package:read_log/features/books/presentation/cubit/books_cubit.dart';
-import 'package:read_log/features/books/presentation/cubit/progress_update_cubit.dart';
+import 'package:read_log/features/books/presentation/cubit/bookshelf_cubit.dart';
+import 'package:read_log/features/books/presentation/cubit/import_cubit.dart';
 import 'package:read_log/features/habits/domain/habit.dart';
 import 'package:read_log/features/habits/domain/habit_day.dart';
 import 'package:read_log/features/habits/domain/habit_repository.dart';
@@ -51,6 +50,7 @@ class MockDi {
     required this.statsRepo,
     required this.habitRepo,
     required this.entryDao,
+    required this.allBooks,
     required this.activeBooks,
     required this.finishedBooks,
     required this.todayTotal,
@@ -64,6 +64,12 @@ class MockDi {
   final MockStatisticsRepository statsRepo;
   final MockHabitRepository habitRepo;
   final MockReadingEntryDao entryDao;
+
+  /// The single `watchAllBooks` stream the [BookshelfCubit] subscribes to
+  /// (Eng C9): seed it to drive the 3-shelf library in shell/router tests.
+  final StreamController<List<Book>> allBooks;
+
+  /// Retained for any spec that still drives the active/finished split directly.
   final StreamController<List<Book>> activeBooks;
   final StreamController<List<Book>> finishedBooks;
   final StreamController<int> todayTotal;
@@ -84,6 +90,7 @@ class MockDi {
 
   Future<void> dispose() async {
     await getIt.reset();
+    await allBooks.close();
     await activeBooks.close();
     await finishedBooks.close();
     await todayTotal.close();
@@ -110,6 +117,7 @@ MockDi registerMockDi({
   final statsRepo = MockStatisticsRepository();
   final habitRepo = MockHabitRepository();
   final entryDao = MockReadingEntryDao();
+  final allBooks = StreamController<List<Book>>.broadcast();
   final activeBooks = StreamController<List<Book>>.broadcast();
   final finishedBooks = StreamController<List<Book>>.broadcast();
   final todayTotal = StreamController<int>.broadcast();
@@ -118,11 +126,13 @@ MockDi registerMockDi({
   final habitTotals = StreamController<List<DatePagesRow>>.broadcast();
 
   // ---- BookRepository -------------------------------------------------------
+  when(bookRepo.watchAllBooks).thenAnswer((_) => allBooks.stream);
   when(bookRepo.watchActiveBooks).thenAnswer((_) => activeBooks.stream);
   when(bookRepo.watchFinishedBooks).thenAnswer((_) => finishedBooks.stream);
   when(() => bookRepo.watchBook(any()))
       .thenAnswer((_) => Stream<Book?>.value(getBook));
   when(() => bookRepo.getBook(any())).thenAnswer((_) async => getBook);
+  when(() => bookRepo.coverPath(any())).thenAnswer((_) async => null);
   when(bookRepo.getAllReminderBooks)
       .thenAnswer((_) async => const <ReminderBook>[]);
   when(
@@ -166,6 +176,8 @@ MockDi registerMockDi({
   when(() => readerRepo.readBookBytes(any()))
       .thenAnswer((_) async => Uint8List.fromList(const [1]));
   when(() => readerRepo.saveBookmark(any(), any())).thenAnswer((_) async {});
+  when(() => readerRepo.saveConfirmedOffset(any(), any()))
+      .thenAnswer((_) async {});
   when(() => readerSettingsStore.effectiveFor(any()))
       .thenAnswer((_) async => ReaderSettings.defaults);
   when(() => readerSettingsStore.watchEffectiveFor(any()))
@@ -208,12 +220,14 @@ MockDi registerMockDi({
     // The notification seam: a noop in widget tests so the book-detail page
     // builds without touching the real plugin/timezone (mirrors locator.dart).
     ..registerSingleton<ReminderScheduler>(const NoopReminderScheduler())
-    ..registerFactory<BooksCubit>(() => BooksCubit(getIt<BookRepository>()))
-    ..registerFactoryParam<BookFormCubit, Book?, void>(
-      (editing, _) => BookFormCubit(getIt<BookRepository>(), editing: editing),
+    ..registerFactory<BookshelfCubit>(
+      () => BookshelfCubit(getIt<BookRepository>()),
     )
-    ..registerFactoryParam<ProgressUpdateCubit, Book, void>(
-      (book, _) => ProgressUpdateCubit(getIt<BookRepository>(), book: book),
+    // The import funnel needs a non-platform picker seam in widget tests (the
+    // real file_picker would touch a platform channel); a no-op picker (returns
+    // null ≡ "cancelled") keeps the FAB tappable without an OS dialog.
+    ..registerFactory<ImportCubit>(
+      () => ImportCubit(getIt<BookRepository>(), pick: () async => null),
     )
     ..registerFactoryParam<BookReminderCubit, Book, void>(
       (book, _) => BookReminderCubit(
@@ -234,6 +248,7 @@ MockDi registerMockDi({
       () => ReaderCubit(
         repository: getIt<ReaderRepository>(),
         settingsStore: getIt<ReaderSettingsStore>(),
+        bookRepository: getIt<BookRepository>(),
         parseRunner: (bytes, {required timeout}) async => const Fb2Document(
           metadata: Fb2Metadata(),
           nodes: [
@@ -298,6 +313,7 @@ MockDi registerMockDi({
     statsRepo: statsRepo,
     habitRepo: habitRepo,
     entryDao: entryDao,
+    allBooks: allBooks,
     activeBooks: activeBooks,
     finishedBooks: finishedBooks,
     todayTotal: todayTotal,

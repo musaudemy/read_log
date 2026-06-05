@@ -14,6 +14,7 @@ class ReaderBook extends Equatable {
     required this.filePath,
     required this.totalChars,
     required this.bookmarkOffset,
+    this.confirmedOffset = 0,
   });
 
   /// Surrogate book id.
@@ -37,7 +38,20 @@ class ReaderBook extends Equatable {
   /// (design-spec / micro-plan: bookmark restore on open).
   final int bookmarkOffset;
 
+  /// The persisted **confirmed** reading progress as a char offset (ADR-3 /
+  /// sp-r7): the furthest *read* position that drives stats. Seeds the reader's
+  /// `ReadingTracker` on open so re-reading earlier pages can never lower it
+  /// (monotonic up-only — AC-R11). Defaults 0 (a fresh / legacy book).
+  final int confirmedOffset;
+
   @override
-  List<Object?> get props =>
-      [id, title, author, filePath, totalChars, bookmarkOffset];
+  List<Object?> get props => [
+        id,
+        title,
+        author,
+        filePath,
+        totalChars,
+        bookmarkOffset,
+        confirmedOffset,
+      ];
 }

@@ -22,6 +22,13 @@ abstract interface class ReaderRepository {
 
   /// Persists the resume bookmark [charOffset] for [bookId] (ADR-4 / C4).
   /// Called by the cubit on a throttled (~2–5s) cadence while scrolling, and a
-  /// final time on close — never confirmed progress (that is sp-r7).
+  /// final time on close — never confirmed progress (that is the exit-commit).
   Future<void> saveBookmark(int bookId, int charOffset);
+
+  /// Persists the **confirmed** reading-progress [charOffset] for [bookId]
+  /// (ADR-3 / sp-r7). Written ONCE on the exit-commit alongside the
+  /// `updateCurrentPage` write — the monotonic confirmed position the next
+  /// session restores so re-reads never lower progress (AC-R11). Distinct from
+  /// [saveBookmark] (the peek-inclusive resume position).
+  Future<void> saveConfirmedOffset(int bookId, int charOffset);
 }

@@ -59,3 +59,6 @@ build/
 # Reference screenshots dropped at the repo root (not part of the app)
 /Screenshot_*.jpg
 /Screenshot_*.png
+
+# Kotlin build cache
+android/.kotlin/

@@ -223,28 +223,12 @@ void main() {
   });
 
   group('CRUD passthroughs', () {
-    test('addBook seeds currentPage = startPage', () async {
-      final result = await repo.addBook(
-        title: 'Pragmatic',
-        author: 'Hunt & Thomas',
-        totalPages: 352,
-        startPage: 20,
-        now: today,
-      );
-      final id = unwrap(result);
-      final book = await repo.getBook(id);
-      expect(book!.currentPage, 20);
-      expect(book.startPage, 20);
-    });
-
-    test('updateBook persists editable fields', () async {
-      final id = await seedBook(bookDao);
-      final book = (await repo.getBook(id))!;
-      final res = await repo.updateBook(book.copyWith(title: 'Dune II'));
-      expect(res.isSuccess, isTrue);
-      expect((await repo.getBook(id))!.title, 'Dune II');
-    });
-
+    // NOTE (sp-r5 / AC-R6): the manual `addBook`/`updateBook` write surface was
+    // removed — books are added only via the FB2 import funnel
+    // (previewImport → commitImport, covered in book_repository_import_test.dart)
+    // and never hand-edited. Seeding here uses `seedBook` (the DAO insert path,
+    // i.e. `insertBookWithId`'s sibling), which is import/restore-only and NOT a
+    // manual UI surface.
     test('deleteBook removes the book', () async {
       final id = await seedBook(bookDao);
       expect((await repo.deleteBook(id)).isSuccess, isTrue);

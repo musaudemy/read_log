@@ -8,8 +8,11 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/fb2/fb2_document.dart';
 import '../../../../core/fb2/fb2_parser.dart';
 import '../../../../core/fb2/synthetic_pages.dart';
+import '../../../../core/reader/reading_tracker.dart';
 import '../../../../core/theme/reading_theme.dart';
 import '../../../../core/utils/failures.dart';
+import '../../../../core/utils/result.dart';
+import '../../../books/domain/book_repository.dart';
 import '../../data/fb2_parse_runner.dart';
 import '../../domain/reader_book.dart';
 import '../../domain/reader_page_change.dart';
@@ -29,29 +32,43 @@ part 'reader_state.dart';
 /// Depends only on the [ReaderRepository] / [ReaderSettingsStore]
 /// **interfaces** (AC-R19) and the pure parse seam — no Drift/transport types.
 ///
-/// **r7 seam.** It surfaces [currentCharOffset] / [currentPage] and emits
-/// [ReaderPageChange] events on [pageChanges] (with [ReaderPageChange.isJump]
-/// true for TOC/go-to, false for scroll). r7 subscribes to that stream + calls
-/// [notifyExit] on close/background to attach the dwell tracker + exit-commit;
-/// r6 implements **none** of the confirmed-progress/dwell/commit logic.
+/// **r7 progress tracking.** Each visible-page change ([onScrollOffset] /
+/// [jumpToOffset]) feeds the pure [ReadingTracker] (with the injected clock as
+/// the dwell timestamp) and emits a [ReaderPageChange] on [pageChanges]. The
+/// tracker maintains monotonic **confirmed** progress (dwell-floor + contiguous
+/// scroll only — AC-R11/R12) decoupled from the latest-position **bookmark**
+/// (AC-R13). On [notifyExit] the cubit settles the tracker and commits — ONCE —
+/// the confirmed page through [BookRepository.updateCurrentPage] (the unchanged
+/// engine; AC-NF5), applying the C3 tail rule, and persists `confirmedOffset`.
+/// When the reader skimmed *ahead* of confirmed, the UI offers a Save/Keep
+/// choice ([exitNeedsDialog]); the cubit exposes [commitOnExit] for both
+/// branches (AC-R14).
 class ReaderCubit extends Cubit<ReaderState> {
   ReaderCubit({
     required ReaderRepository repository,
     required ReaderSettingsStore settingsStore,
+    required BookRepository bookRepository,
     Fb2ParseRunner parseRunner = isolateParseFb2,
     DateTime Function() clock = DateTime.now,
     Duration parseTimeout = const Duration(seconds: 20),
     Duration bookmarkThrottle = const Duration(seconds: 3),
+    Duration dwellFloor = kReadingDwellFloor,
   })  : _repository = repository,
         _settingsStore = settingsStore,
+        _bookRepository = bookRepository,
         _parseRunner = parseRunner,
         _clock = clock,
         _parseTimeout = parseTimeout,
         _bookmarkThrottle = bookmarkThrottle,
+        _dwellFloor = dwellFloor,
         super(const ReaderLoading());
 
   final ReaderRepository _repository;
   final ReaderSettingsStore _settingsStore;
+
+  /// The books write-path interface (AC-R19): the exit-commit calls its
+  /// **unchanged** [BookRepository.updateCurrentPage] (the single clamp source).
+  final BookRepository _bookRepository;
   final Fb2ParseRunner _parseRunner;
 
   /// The injected "now" seam — drives the bookmark-persist throttle so tests
@@ -60,16 +77,25 @@ class ReaderCubit extends Cubit<ReaderState> {
 
   final Duration _parseTimeout;
   final Duration _bookmarkThrottle;
+  final Duration _dwellFloor;
 
-  /// The r7 seam: visible-page-change notifications (scroll + jumps). Broadcast
-  /// so r7 can attach without consuming r6's own use.
+  /// Visible-page-change notifications (scroll + jumps). Broadcast so widgets /
+  /// tests can observe them without consuming the cubit's own use.
   final StreamController<ReaderPageChange> _pageChanges =
       StreamController<ReaderPageChange>.broadcast();
 
-  /// The r7-facing stream of [ReaderPageChange]s (AC-R13). r7 subscribes here.
+  /// The stream of [ReaderPageChange]s (AC-R13). Subscribe here.
   Stream<ReaderPageChange> get pageChanges => _pageChanges.stream;
 
   StreamSubscription<ReaderSettings>? _settingsSub;
+
+  /// The pure dwell/monotonic-progress tracker — created on [open] seeded from
+  /// the book's persisted confirmed/bookmark offsets. `null` until loaded.
+  ReadingTracker? _tracker;
+
+  /// Whether the exit-commit has already run for this session — so a back +
+  /// background race commits **exactly once** (TC-R7-EXIT-005).
+  bool _committed = false;
 
   int? _bookId;
 
@@ -148,6 +174,15 @@ class ReaderCubit extends Cubit<ReaderState> {
     _lastPersistedOffset = restoreOffset;
     _lastPersistAt = _clock();
 
+    // Seed the pure tracker from the persisted positions so re-reading earlier
+    // pages can never lower confirmed progress (monotonic up-only — AC-R11).
+    _committed = false;
+    _tracker = ReadingTracker(
+      initialConfirmedOffset: book.confirmedOffset,
+      initialBookmarkOffset: book.bookmarkOffset,
+      dwellFloor: _dwellFloor,
+    );
+
     emit(
       ReaderLoaded(
         book: book,
@@ -217,7 +252,12 @@ class ReaderCubit extends Cubit<ReaderState> {
       emit(current.copyWith(currentCharOffset: clamped, currentPage: page));
     }
 
-    // r7 seam: notify on every visible-page change (carry the jump flag).
+    // Feed the pure tracker: a normal scroll is a confirm candidate; a jump
+    // moves the bookmark only (AC-R13). Dwell is measured from the injected
+    // clock — the time until the NEXT change settles the previous page.
+    _tracker?.onPageChange(clamped, isJump: isJump, at: _clock());
+
+    // Notify on every visible-page change (carry the jump flag).
     _pageChanges.add(
       ReaderPageChange(charOffset: clamped, page: page, isJump: isJump),
     );
@@ -331,14 +371,119 @@ class ReaderCubit extends Cubit<ReaderState> {
     }
   }
 
-  // ---- r7 seam: exit / background -------------------------------------------
+  // ---- Exit-commit / background (sp-r7) -------------------------------------
 
-  /// Signals that the reader is exiting or backgrounding (the r7 hook). r6 only
-  /// flushes the resume bookmark to its latest position; **r7** attaches the
-  /// confirmed-progress commit + the conditional Save/Keep dialog here. [from]
-  /// records the trigger (back vs lifecycle) for r7.
-  Future<void> notifyExit({ReaderExitTrigger from = ReaderExitTrigger.back}) =>
-      flushBookmark();
+  /// The current furthest **confirmed** char offset (the monotonic read
+  /// position; `0` until loaded). The exit-commit / tail-rule input.
+  int get confirmedOffset => _tracker?.confirmedOffset ?? 0;
+
+  /// The current **bookmark** char offset — the latest position incl. peeks
+  /// (`0` until loaded). Drives the "skimmed ahead" Save branch.
+  int get bookmarkOffset => _tracker?.bookmarkOffset ?? currentCharOffset;
+
+  /// The 0-based synthetic page for [confirmedOffset] (the *Keep* page).
+  int get confirmedPage => _pageForOffset(confirmedOffset);
+
+  /// The 0-based synthetic page for [bookmarkOffset] (the *Save* page).
+  int get bookmarkPage => _pageForOffset(bookmarkOffset);
+
+  /// Whether the on-exit **Save/Keep dialog** should be shown: the reader
+  /// skimmed *ahead* of confirmed progress (bookmark page > confirmed page) and
+  /// stopped (AC-R14 / design-spec D.2). Call [prepareExit] first so the
+  /// tracker's final dwell is settled. When `false`, the exit commits silently.
+  bool get exitNeedsDialog => bookmarkPage > confirmedPage;
+
+  int _pageForOffset(int offset) {
+    final current = state;
+    final totalChars = current is ReaderLoaded ? current.book.totalChars : 0;
+    return SyntheticPages.pageForOffset(offset, totalChars: totalChars);
+  }
+
+  /// Settles the tracker's final dwell (so a long last read counts) and flushes
+  /// the resume bookmark — WITHOUT committing. The reader UI calls this on back,
+  /// then consults [exitNeedsDialog] to decide between a silent [commitOnExit]
+  /// and the Save/Keep dialog.
+  Future<void> prepareExit() async {
+    _tracker?.settle(_clock());
+    await flushBookmark();
+  }
+
+  /// Signals that the reader is exiting or backgrounding. Always flushes the
+  /// resume bookmark and settles the tracker. On a **background**
+  /// ([ReaderExitTrigger.background]) — where no dialog can be shown — it also
+  /// commits confirmed progress silently (AC-R14 / TC-R7-EXIT-006). On a
+  /// **back** the UI orchestrates the (possible) dialog then calls
+  /// [commitOnExit], so this only prepares.
+  Future<void> notifyExit({
+    ReaderExitTrigger from = ReaderExitTrigger.back,
+  }) async {
+    await prepareExit();
+    if (from == ReaderExitTrigger.background) {
+      await commitOnExit(save: false);
+    }
+  }
+
+  /// Commits the reader's progress **once** via the unchanged
+  /// [BookRepository.updateCurrentPage] (the single clamp source — AC-NF5), and
+  /// persists the confirmed char offset. Runs at most once per session (a
+  /// second call — e.g. a back + background race — is a no-op; TC-R7-EXIT-005).
+  ///
+  ///  * `save == false` (**Keep**, the default) commits the **confirmed**
+  ///    position; `save == true` (**Save**) commits the **bookmark** (the
+  ///    skimmed-ahead page the user opted to count — AC-R14).
+  ///  * **C3 tail rule:** if the chosen offset reaches `totalChars`
+  ///    ([SyntheticPages.isFinishedAtOffset]) the committed page is
+  ///    `totalPages` (so `finishedAt` sets); otherwise `pageForOffset(offset)`.
+  ///
+  /// Returns the [updateCurrentPage] [Result] (or `null` if not loaded / already
+  /// committed). A failure is returned typed — the reader still exits cleanly
+  /// (TC-R7-EXIT-007); never throws.
+  Future<Result<int>?> commitOnExit({bool save = false}) async {
+    final bookId = _bookId;
+    final current = state;
+    if (bookId == null || current is! ReaderLoaded || _committed) return null;
+    _committed = true;
+
+    final offset = save ? bookmarkOffset : confirmedOffset;
+    final totalChars = current.book.totalChars;
+    // C3 tail rule: a furthest position that reaches the end commits the LAST
+    // page (totalPages) so finishedAt sets — never one short of finished.
+    final page =
+        SyntheticPages.isFinishedAtOffset(offset, totalChars: totalChars)
+            ? current.totalPages
+            : SyntheticPages.pageForOffset(offset, totalChars: totalChars);
+
+    // Persist the confirmed offset alongside the engine write (the next session
+    // restores it so progress stays monotonic — AC-R11). Best-effort: a bookmark
+    // /confirmed write failure must not block the page commit.
+    try {
+      await _repository.saveConfirmedOffset(bookId, offset);
+    } catch (_) {
+      // swallow — the authoritative progress is the updateCurrentPage write.
+    }
+
+    // The unchanged atomic engine write: entry upsert + currentPage + finishedAt.
+    return _bookRepository.updateCurrentPage(bookId, page, now: _clock());
+  }
+
+  /// Resets this book for a deliberate re-read (AC-R15) via the transactional
+  /// [BookRepository.resetReadingProgress] — wipes its reading history and
+  /// resets `currentPage` / `finishedAt` / both char offsets to the baseline.
+  /// The reader UI gates this behind `confirmDestructive(...)` (design-spec
+  /// D.1). On success the in-memory tracker + persisted-position throttle reset
+  /// to the start, and the commit guard is set so a subsequent exit can't
+  /// re-commit the now-stale progress. Returns the typed [Result].
+  Future<Result<void>?> resetProgress() async {
+    final bookId = _bookId;
+    if (bookId == null) return null;
+    final result = await _bookRepository.resetReadingProgress(bookId);
+    if (result.isSuccess) {
+      _tracker = ReadingTracker(dwellFloor: _dwellFloor);
+      _lastPersistedOffset = 0;
+      _committed = true; // nothing left to commit — it's back at baseline.
+    }
+    return result;
+  }
 
   /// Forces the resume bookmark to persist at the current offset (bypasses the
   /// throttle) — used on exit/background.

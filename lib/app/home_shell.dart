@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../core/di/locator.dart';
-import '../features/books/presentation/pages/books_list_page.dart';
+import '../features/books/presentation/pages/bookshelf_page.dart';
 import '../features/habits/presentation/pages/habits_page.dart';
 import '../features/statistics/presentation/cubit/today_total_cubit.dart';
 import '../features/statistics/presentation/pages/statistics_page.dart';
@@ -42,7 +42,7 @@ class _HomeShellState extends State<HomeShell> {
   /// Built (not `const`) because the Habits tab is handed the tab-switch
   /// callback its nudge uses to jump to the Books tab.
   late final List<Widget> _tabs = <Widget>[
-    const BooksListPage(),
+    const BookshelfPage(),
     HabitsPage(onOpenBooksTab: () => _onTabSelected(_booksTab)),
     const StatisticsPage(),
   ];

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/di/locator.dart';
@@ -8,18 +7,16 @@ import '../../../../core/widgets/widgets.dart';
 import '../../domain/book.dart';
 import '../../domain/book_reading_entry.dart';
 import '../../domain/book_repository.dart';
-import '../cubit/progress_update_cubit.dart';
-import '../widgets/progress_editor.dart';
 import '../widgets/reminder_field.dart';
 
-/// The book-detail screen: a header, big progress, the [ProgressEditor], the
-/// book's recent reading entries, and edit / delete actions.
+/// The **read-only**, FB2-derived book-detail screen (sp-r5 / AC-R6).
 ///
-/// It watches the book reactively (`repo.watchBook`) so an edit or a page
-/// update reflects live (AC-09); when the book stream yields null (deleted) it
-/// pops. Saving a page shows the transient "▲ N pages today" snackbar and, on a
-/// finish transition, the reversible "Marked finished — Undo" snackbar
-/// (auto-finish + undo — Review-Driven Updates).
+/// There is no manual page editor here anymore — progress comes from *reading*
+/// (sp-r6/r7). The actions are: **Open** (the reader), **Reset reading
+/// progress** (a deliberate re-read — AC-R15), and **Delete**. The existing
+/// per-book reminder field stays (out of scope to change). It watches the book
+/// reactively so a reader-committed update reflects live; on `null` (deleted) it
+/// pops.
 class BookDetailPage extends StatelessWidget {
   const BookDetailPage({required this.bookId, super.key});
 
@@ -39,8 +36,6 @@ class BookDetailPage extends StatelessWidget {
         }
         final book = snapshot.data;
         if (book == null) {
-          // Deleted (or never existed): leave the screen. Navigator.maybePop
-          // works both standalone and under a router's Navigator.
           WidgetsBinding.instance.addPostFrameCallback((_) {
             Navigator.of(context).maybePop();
           });
@@ -48,17 +43,14 @@ class BookDetailPage extends StatelessWidget {
             body: Center(child: Text('This book is no longer available.')),
           );
         }
-        return BlocProvider<ProgressUpdateCubit>(
-          create: (_) => getIt<ProgressUpdateCubit>(param1: book),
-          child: BookDetailView(book: book),
-        );
+        return BookDetailView(book: book);
       },
     );
   }
 }
 
-/// The detail body for a loaded [book] (a [ProgressUpdateCubit] is provided
-/// above it). Split out so widget tests can seed a mock cubit + fixed book.
+/// The read-only detail body for a loaded [book]. Split out so widget tests can
+/// seed a fixed book.
 class BookDetailView extends StatelessWidget {
   const BookDetailView({required this.book, super.key});
 
@@ -73,28 +65,44 @@ class BookDetailView extends StatelessWidget {
           'This cannot be undone.',
     );
     if (!ok || !context.mounted) return;
-    // Delete via the repo; the Books list refreshes through its streams (AC-09)
-    // and this screen pops back to it.
     await getIt<BookRepository>().deleteBook(book.id);
     if (context.mounted) Navigator.of(context).maybePop();
   }
 
+  Future<void> _confirmReset(BuildContext context) async {
+    final ok = await confirmDestructive(
+      context,
+      title: 'Reset reading progress?',
+      message: 'This clears all reading history for “${book.title}” and its '
+          'past contribution to your stats and streak. You\'ll start this book '
+          'from the beginning. This can\'t be undone.',
+      confirmLabel: 'Reset',
+    );
+    if (!ok || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await getIt<BookRepository>().resetReadingProgress(book.id);
+    if (!context.mounted) return;
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            result.isSuccess
+                ? 'Reading progress reset.'
+                : 'Could not reset progress.',
+          ),
+        ),
+      );
+  }
+
+  void _openReader(BuildContext context) => context.push('/reader/${book.id}');
+
   @override
   Widget build(BuildContext context) {
-    final cubit = context.read<ProgressUpdateCubit>();
-    // Keep the cubit's validation target in sync with the streamed book.
-    cubit.setBook(book);
-
     return Scaffold(
       appBar: AppBar(
         title: Text(book.title, overflow: TextOverflow.ellipsis),
         actions: [
-          IconButton(
-            key: const Key('book_edit_action'),
-            tooltip: 'Edit',
-            icon: const Icon(Icons.edit_outlined),
-            onPressed: () => context.push('/book/${book.id}/edit'),
-          ),
           IconButton(
             key: const Key('book_delete_action'),
             tooltip: 'Delete',
@@ -103,83 +111,41 @@ class BookDetailView extends StatelessWidget {
           ),
         ],
       ),
-      body: BlocListener<ProgressUpdateCubit, ProgressUpdateState>(
-        listenWhen: (a, b) => a != b,
-        listener: _onStateChanged,
-        child: ListView(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          children: [
-            _Header(book: book),
-            const SizedBox(height: AppSpacing.xl),
-            BlocBuilder<ProgressUpdateCubit, ProgressUpdateState>(
-              builder: (context, state) {
-                final isSubmitting = state is ProgressUpdateSubmitting;
-                final externalError =
-                    state is ProgressUpdateFailure ? state.message : null;
-                return ProgressEditor(
-                  currentPage: book.currentPage,
-                  startPage: book.startPage,
-                  totalPages: book.totalPages,
-                  isSubmitting: isSubmitting,
-                  externalError: externalError,
-                  onSave: cubit.setPage,
-                );
-              },
+      body: ListView(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        children: [
+          _Header(book: book),
+          const SizedBox(height: AppSpacing.xl),
+          if (book.isFb2)
+            FilledButton.icon(
+              key: const Key('open_reader_action'),
+              onPressed: () => _openReader(context),
+              icon: const Icon(Icons.menu_book_outlined),
+              label: const Text('Open'),
             ),
-            const SizedBox(height: AppSpacing.xl),
-            const Divider(),
-            ReminderField(book: book),
-            const SizedBox(height: AppSpacing.xxl),
-            const _RecentEntries(),
-          ],
-        ),
+          const SizedBox(height: AppSpacing.md),
+          OutlinedButton.icon(
+            key: const Key('reset_progress_action'),
+            onPressed: () => _confirmReset(context),
+            icon: const Icon(Icons.restart_alt),
+            label: const Text('Reset reading progress'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          const Divider(),
+          ReminderField(book: book),
+          const SizedBox(height: AppSpacing.xxl),
+          _RecentEntries(book: book),
+        ],
       ),
     );
   }
-
-  void _onStateChanged(BuildContext context, ProgressUpdateState state) {
-    final messenger = ScaffoldMessenger.of(context);
-    switch (state) {
-      case ProgressUpdateSuccess(
-          :final pagesReadToday,
-          :final justFinished,
-        ):
-        messenger.clearSnackBars();
-        if (justFinished) {
-          // Reversible auto-finish: offer Undo rather than a blocking dialog.
-          messenger.showSnackBar(
-            SnackBar(
-              key: const Key('finish_undo'),
-              content: const Text('Marked finished'),
-              action: SnackBarAction(
-                label: 'Undo',
-                onPressed: () => context.read<ProgressUpdateCubit>().undo(),
-              ),
-            ),
-          );
-        } else {
-          messenger.showSnackBar(
-            SnackBar(
-              key: const Key('pages_today_snack'),
-              content: Text('▲ $pagesReadToday pages today'),
-              duration: const Duration(seconds: 2),
-            ),
-          );
-        }
-      case ProgressUpdateFailure(:final message):
-        messenger
-          ..clearSnackBars()
-          ..showSnackBar(SnackBar(content: Text(message)));
-      case ProgressUpdateValidationError():
-      case ProgressUpdateSubmitting():
-      case ProgressUpdateIdle():
-        break;
-    }
-  }
 }
 
-/// The book header: big progress percent, a wide progress bar, page count and
-/// a finished marker.
+/// The book header: author, big progress percent, a wide progress bar, page
+/// count and a finished marker.
 class _Header extends StatelessWidget {
   const _Header({required this.book});
 
@@ -234,14 +200,15 @@ class _Header extends StatelessWidget {
 }
 
 /// The book's recent reading entries (most recent first), fed reactively by the
-/// repository so a new page update appears immediately (AC-09).
+/// repository so a reader-committed update appears immediately (AC-09).
 class _RecentEntries extends StatelessWidget {
-  const _RecentEntries();
+  const _RecentEntries({required this.book});
+
+  final Book book;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final book = context.read<ProgressUpdateCubit>().book;
     final repo = getIt<BookRepository>();
 
     return Column(
@@ -262,7 +229,7 @@ class _RecentEntries extends StatelessWidget {
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
                 child: Text(
-                  'No reading logged yet — update your page above.',
+                  'No reading logged yet — open the book to start reading.',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

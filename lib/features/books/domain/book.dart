@@ -19,6 +19,15 @@ class Book extends Equatable {
     this.finishedAt,
     this.reminderEnabled = false,
     this.reminderTime,
+    this.uuid,
+    this.format = 'fb2',
+    this.filePath,
+    this.fileHash,
+    this.totalChars = 0,
+    this.seriesName,
+    this.seriesIndex,
+    this.bookmarkOffset = 0,
+    this.confirmedOffset = 0,
   });
 
   /// Persistent id. `0` is allowed for an unsaved draft.
@@ -50,6 +59,51 @@ class Book extends Equatable {
   /// `null` when [reminderEnabled] is false.
   final String? reminderTime;
 
+  // ---- FB2 reader / library (v3) -------------------------------------------
+
+  /// Client-generated UUID v4 sync identity (ADR-7). The cover store keys its
+  /// cache by this so a cover survives a row-id change (backup/restore). `null`
+  /// only for a hand-built draft / a legacy row not yet backfilled.
+  final String? uuid;
+
+  /// Source format: `'fb2'` for an imported FB2 book, `'legacy'` for a pre-v3
+  /// manual book kept read-only (no backing file). Drives the missing-file vs
+  /// legacy distinction on the library card.
+  final String format;
+
+  /// Relative path (under `<appDocs>/books/`) to the imported `.fb2` file, or
+  /// `null` for a legacy book with no backing file.
+  final String? filePath;
+
+  /// sha256 content hash of the imported file (the dedupe key), or `null`.
+  final String? fileHash;
+
+  /// Total character count of the parsed FB2 body (the synthetic-page unit).
+  final int totalChars;
+
+  /// FB2 `<sequence name=…>`, or `null` when the book is not part of a series.
+  final String? seriesName;
+
+  /// FB2 `<sequence number=…>` (kept as TEXT to preserve odd values), or `null`.
+  final String? seriesIndex;
+
+  /// Resume bookmark as a CHAR OFFSET (ADR-4): the reopen-here position.
+  final int bookmarkOffset;
+
+  /// Confirmed reading progress as a CHAR OFFSET (ADR-3): the furthest *read*
+  /// position that drives the 3-shelf derivation and stats. Monotonic up-only.
+  final int confirmedOffset;
+
+  /// Whether this is an FB2 book with a backing file (vs a legacy manual row).
+  bool get isFb2 => format == 'fb2' && filePath != null;
+
+  /// Whether this is a pre-v3 legacy manual book (no FB2 file to open/read).
+  bool get isLegacy => format != 'fb2' || filePath == null;
+
+  /// Whether the book has been *started* (the reader has confirmed any reading,
+  /// or a legacy book advanced past its baseline). Drives the Reading shelf.
+  bool get isStarted => confirmedOffset > 0 || currentPage > startPage;
+
   /// Reading progress as a fraction `[0.0, 1.0]` for the progress bar.
   double get progressFraction =>
       ProgressEngine.progressFraction(currentPage, totalPages);
@@ -80,6 +134,15 @@ class Book extends Equatable {
     bool? reminderEnabled,
     String? reminderTime,
     bool clearReminderTime = false,
+    String? uuid,
+    String? format,
+    String? filePath,
+    String? fileHash,
+    int? totalChars,
+    String? seriesName,
+    String? seriesIndex,
+    int? bookmarkOffset,
+    int? confirmedOffset,
   }) =>
       Book(
         id: id ?? this.id,
@@ -93,6 +156,15 @@ class Book extends Equatable {
         reminderEnabled: reminderEnabled ?? this.reminderEnabled,
         reminderTime:
             clearReminderTime ? null : (reminderTime ?? this.reminderTime),
+        uuid: uuid ?? this.uuid,
+        format: format ?? this.format,
+        filePath: filePath ?? this.filePath,
+        fileHash: fileHash ?? this.fileHash,
+        totalChars: totalChars ?? this.totalChars,
+        seriesName: seriesName ?? this.seriesName,
+        seriesIndex: seriesIndex ?? this.seriesIndex,
+        bookmarkOffset: bookmarkOffset ?? this.bookmarkOffset,
+        confirmedOffset: confirmedOffset ?? this.confirmedOffset,
       );
 
   @override
@@ -107,5 +179,14 @@ class Book extends Equatable {
         finishedAt,
         reminderEnabled,
         reminderTime,
+        uuid,
+        format,
+        filePath,
+        fileHash,
+        totalChars,
+        seriesName,
+        seriesIndex,
+        bookmarkOffset,
+        confirmedOffset,
       ];
 }

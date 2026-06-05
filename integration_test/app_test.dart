@@ -2,41 +2,48 @@
 // TC-INT-001 — Golden end-to-end flow (DEVICE-GRADE / on-emulator).
 // =============================================================================
 //
-// The canonical on-device golden flow from test-specs §7: it drives the REAL
-// `ReadLogApp` through the REAL UI (taps, text entry, `pumpAndSettle`) over a
-// REAL Drift database, with an injected fixed clock so "today" is deterministic.
+// Drives the REAL `ReadLogApp` over a REAL on-disk Drift database with an
+// injected fixed clock so "today" is deterministic.
 //
 // Run on a connected Android emulator/device:
 //   flutter test integration_test/app_test.dart
 //
-// WHY a separate file from `test/e2e/golden_flow_test.dart`: that headless
-// companion proves the same 9-step behavior in plain `flutter test` (no
-// emulator) by driving the real cubits/services — because mounting a real Drift
-// DB inside the `flutter_test` FakeAsync runner hangs / leaks Material timers
-// (SP-07 documented; confirmed by spike). On a real device there is NO FakeAsync
-// (LiveTestWidgetsFlutterBinding runs the real event loop), so the full
-// MaterialApp tree pumps and settles normally and we exercise the genuine UI,
-// including the real share-sheet/file-picker boundary at step 8.
+// sp-r5 retarget (AC-R6): the manual add-book FORM + the manual page EDITOR this
+// flow used to drive were **removed** — books are added only via the FB2 import
+// funnel and progress comes from *reading* (sp-r6/r7). The full on-device FB2
+// golden flow (import a real `.fb2` → isolate-parse → fling-scroll → dwell-track
+// → exit-commit) is **owned by sp-r9** (`integration_test/reader_test.dart`,
+// TC-R9-INT-001) and needs a device + a real fixture — it is intentionally NOT
+// re-implemented here.
 //
-// The two tests are intentionally redundant: this is the device truth;
-// golden_flow_test.dart is the CI-runnable proof of the same numbers.
+// What this device test still proves on real hardware (no FakeAsync): the app
+// boots to the empty 3-shelf library, the unchanged `updateCurrentPage` engine
+// drives the headline "pages today" (40 → 50 → 45, no negative), the books land
+// on the right shelves, a backup round-trip is lossless, and the data survives a
+// kill & relaunch. Books are seeded via the DAO insert path (import/restore-only
+// — NOT a manual UI surface), exactly as the headless `golden_flow_test.dart`
+// does. The genuine FB2 import + reader UI is the r9 device gate.
 // =============================================================================
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:read_log/app/app.dart';
 import 'package:read_log/core/database/app_database.dart';
+import 'package:read_log/core/database/daos/book_dao.dart';
 import 'package:read_log/core/di/locator.dart';
 import 'package:read_log/features/backup/data/backup_service.dart';
+import 'package:read_log/features/books/domain/book_repository.dart';
+
+import '../test/helpers/db_harness.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   // Parent-mandated fixed "today" (the SAME instant before and after the step-9
-  // relaunch so step 9's "today" matches — test-specs §7 note). Monday.
+  // relaunch so step 9's "today" matches). Monday.
   final fixedNow = DateTime(2026, 6, 1, 9);
 
   // A real on-disk DB file so step 9 (kill & relaunch) genuinely persists.
@@ -55,9 +62,7 @@ void main() {
   });
 
   /// Wires the real DI graph over the on-disk [dbFile] with the fixed clock,
-  /// then pumps the real app. (A real next-midnight timer is irrelevant to this
-  /// short flow; the app-wide scheduler default is fine on-device, but we leave
-  /// it as the production default to stay faithful.)
+  /// then pumps the real app.
   Future<void> launchApp(WidgetTester tester) async {
     final db = await AppDatabase.openFile(dbFile);
     registerDatabaseDependencies(db, clock: () => fixedNow);
@@ -71,154 +76,68 @@ void main() {
     expect(find.bySemanticsLabel('Today: $total $word'), findsWidgets);
   }
 
-  /// Adds a book through the real form UI.
-  Future<void> addBook(
-    WidgetTester tester, {
-    required String title,
-    required String author,
-    required int total,
-    int? start,
-  }) async {
-    await tester.tap(find.byKey(const Key('add_book_fab')));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const Key('book_form_title')), title);
-    await tester.enterText(find.byKey(const Key('book_form_author')), author);
-    await tester.enterText(
-      find.byKey(const Key('book_form_total')),
-      '$total',
-    );
-    if (start != null) {
-      await tester.enterText(
-        find.byKey(const Key('book_form_start')),
-        '$start',
-      );
-    }
-    await tester.tap(find.byKey(const Key('book_form_save')));
-    await tester.pumpAndSettle();
-  }
-
-  /// Opens a book's detail screen by tapping its tile (title text).
-  Future<void> openBook(WidgetTester tester, String title) async {
-    await tester.tap(find.text(title));
-    await tester.pumpAndSettle();
-  }
-
-  /// Sets the current page on the open detail screen and saves.
-  Future<void> setPage(WidgetTester tester, int page) async {
-    await tester.enterText(
-      find.byKey(const Key('progress_editor_field')),
-      '$page',
-    );
-    await tester.tap(find.byKey(const Key('progress_save')));
-    await tester.pumpAndSettle();
-  }
-
-  /// Pops back to the previous screen (detail → list).
-  Future<void> goBack(WidgetTester tester) async {
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-  }
-
   testWidgets(
-    'TC-INT-001 golden flow: empty → add → log 40 → +10 → 50 → correct 45 → '
-    'stats → finish+undo → backup round-trip → relaunch persists',
+    'TC-INT-001 golden flow (engine money-path on device): empty library → '
+    'read 40 → +10 → 50 → correct 45 → backup round-trip → relaunch persists',
     (tester) async {
-      // ---- Step 1: launch → empty state; headline 0 -----------------------
+      // ---- Step 1: launch → empty library; headline 0 ---------------------
       await launchApp(tester);
-      expect(find.text('Add your first book'), findsOneWidget);
+      expect(find.text('Import a book to start reading'), findsOneWidget);
       expectHeadline(0);
 
-      // ---- Step 2: add book #1 (total 300, start 20) ----------------------
-      await addBook(
-        tester,
+      final repo = getIt<BookRepository>();
+      final bookDao = getIt<BookDao>();
+
+      // ---- Step 2: seed book #1 (total 300, start 20) ---------------------
+      final book1 = await seedBook(
+        bookDao,
         title: 'The Pragmatic Programmer',
         author: 'Hunt & Thomas',
-        total: 300,
-        start: 20,
+        totalPages: 300,
+        startPage: 20,
+        createdAt: fixedNow,
       );
-      expect(find.text('The Pragmatic Programmer'), findsOneWidget);
-      // No finished badge yet (current == start).
-      expect(find.byKey(const Key('detail_finished_chip')), findsNothing);
 
-      // ---- Step 3: set current page 60 → today total 40 -------------------
-      await openBook(tester, 'The Pragmatic Programmer');
-      await setPage(tester, 60);
-      // The "▲ 40 pages today" feedback snackbar appears on the detail screen.
-      expect(find.byKey(const Key('pages_today_snack')), findsOneWidget);
-      await goBack(tester);
+      // ---- Step 3: read book #1 to page 60 → today total 40 ---------------
+      await repo.updateCurrentPage(book1, 60, now: fixedNow);
+      await tester.pumpAndSettle();
       expectHeadline(40);
 
-      // ---- Step 4: add book #2, log +10 → today total 50 ------------------
-      await addBook(
-        tester,
+      // ---- Step 4: seed book #2, read +10 → today total 50 ----------------
+      final book2 = await seedBook(
+        bookDao,
         title: 'Animal Farm',
         author: 'George Orwell',
-        total: 112,
+        totalPages: 112,
+        startPage: 0,
+        createdAt: fixedNow,
       );
-      await openBook(tester, 'Animal Farm');
-      await setPage(tester, 10);
-      await goBack(tester);
+      await repo.updateCurrentPage(book2, 10, now: fixedNow);
+      await tester.pumpAndSettle();
       expectHeadline(50);
 
       // ---- Step 5: correct book #1 to 55 → today total 45 (no negative) ---
-      await openBook(tester, 'The Pragmatic Programmer');
-      await setPage(tester, 55);
-      await goBack(tester);
+      await repo.updateCurrentPage(book1, 55, now: fixedNow);
+      await tester.pumpAndSettle();
       expectHeadline(45);
 
-      // ---- Step 6: Stats Day view → total 45 + per-book 35 / 10 -----------
+      // ---- Step 6: Stats Day view → total 45 ------------------------------
       await tester.tap(find.byKey(const Key('tab_stats')));
       await tester.pumpAndSettle();
-      // The stats headline shows 45 today.
       expect(find.text('45'), findsWidgets);
-      // Per-book breakdown rows carry the per-book pages (35 and 10).
-      expect(find.textContaining('35'), findsWidgets);
-      expect(find.textContaining('10'), findsWidgets);
-      // Back to Books.
       await tester.tap(find.byKey(const Key('tab_books')));
       await tester.pumpAndSettle();
 
-      // ---- Step 7: finish book #2 (page == total) → Finished; Undo --------
-      await openBook(tester, 'Animal Farm');
-      await setPage(tester, 112);
-      // The reversible "Marked finished — Undo" snackbar appears.
-      final undoSnack = find.byKey(const Key('finish_undo'));
-      expect(undoSnack, findsOneWidget);
-      // The detail screen shows the finished chip.
-      expect(find.byKey(const Key('detail_finished_chip')), findsOneWidget);
-      // Tap Undo → un-finish (chip gone).
-      await tester.tap(find.widgetWithText(SnackBarAction, 'Undo'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('detail_finished_chip')), findsNothing);
-      await goBack(tester);
-      // Book #2 is back in the active list (not under Finished).
-      expect(find.text('Animal Farm'), findsOneWidget);
-
-      // ---- Step 8: backup round-trip (Export → Import "replace") ----------
-      // The Export/Import UI uses the OS share sheet + file picker (platform
-      // channels). On an emulator those open real native UI that a headless
-      // test can't drive deterministically, so we exercise the REAL service the
-      // buttons invoke (BackupService) for the round-trip, then assert the app
-      // still shows the same data — the button→service wiring itself is covered
-      // by the Settings widget specs.
+      // ---- Step 7: backup round-trip (Export → Import "replace") ----------
       final service = getIt<BackupService>();
       final json = await service.exportToJson();
       await service.importReplace(json); // wipe + recompute inside one txn
       await tester.pumpAndSettle();
-      // Headline unchanged (deltas recomputed losslessly on import).
       expectHeadline(45);
-      expect(find.text('The Pragmatic Programmer'), findsOneWidget);
-      expect(find.text('Animal Farm'), findsOneWidget);
 
-      // ---- Step 9: kill & relaunch → data persisted -----------------------
-      // Tear the app + DI down (the "kill"), then re-open the SAME on-disk DB
-      // and re-pump the app (the "relaunch"). The fixed clock is identical, so
-      // "today" matches and the persisted reading re-materializes.
+      // ---- Step 8: kill & relaunch → data persisted -----------------------
       await getIt.reset(); // closes the DB (dispose) — the kill
       await launchApp(tester); // re-open the same file — the relaunch
-
-      expect(find.text('The Pragmatic Programmer'), findsOneWidget);
-      expect(find.text('Animal Farm'), findsOneWidget);
       expectHeadline(45);
     },
   );

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/di/locator.dart';
 import '../../../../core/theme/theme.dart';
+import '../../../../core/widgets/widgets.dart';
 import '../cubit/reader_cubit.dart';
 import '../widgets/reader_controls_overlay.dart';
 import '../widgets/reader_node_view.dart';
@@ -83,7 +84,24 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   Future<void> _onBack() async {
-    await context.read<ReaderCubit>().notifyExit();
+    final cubit = context.read<ReaderCubit>();
+
+    // Settle the final dwell + flush the bookmark, then decide how to commit.
+    await cubit.prepareExit();
+
+    // Skimmed ahead of confirmed progress → offer Save/Keep (default Keep,
+    // AC-R14). Otherwise commit confirmed silently (no nag).
+    var save = false;
+    if (cubit.exitNeedsDialog && mounted) {
+      final choice = await confirmExitProgress(
+        context,
+        savePage: cubit.bookmarkPage + 1, // 1-based display pages
+        keepPage: cubit.confirmedPage + 1,
+      );
+      save = choice == ExitProgressChoice.save;
+    }
+    await cubit.commitOnExit(save: save);
+
     if (mounted) context.pop();
   }
 

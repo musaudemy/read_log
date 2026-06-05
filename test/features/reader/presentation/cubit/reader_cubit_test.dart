@@ -14,6 +14,7 @@ import 'package:read_log/core/fb2/fb2_parser.dart';
 import 'package:read_log/core/fb2/synthetic_pages.dart';
 import 'package:read_log/core/theme/reading_theme.dart';
 import 'package:read_log/core/utils/failures.dart';
+import 'package:read_log/core/utils/result.dart';
 import 'package:read_log/features/reader/data/fb2_parse_runner.dart';
 import 'package:read_log/features/reader/domain/reader_book.dart';
 import 'package:read_log/features/reader/domain/reader_page_change.dart';
@@ -28,6 +29,7 @@ void main() {
 
   late MockReaderRepository repo;
   late MockReaderSettingsStore settingsStore;
+  late MockBookRepository bookRepo;
   late StreamController<ReaderSettings> settingsCtrl;
 
   const book = ReaderBook(
@@ -46,11 +48,15 @@ void main() {
   setUp(() {
     repo = MockReaderRepository();
     settingsStore = MockReaderSettingsStore();
+    bookRepo = MockBookRepository();
     settingsCtrl = StreamController<ReaderSettings>.broadcast();
 
     when(() => repo.getReaderBook(any())).thenAnswer((_) async => book);
     when(() => repo.readBookBytes(any())).thenAnswer((_) async => bytes);
     when(() => repo.saveBookmark(any(), any())).thenAnswer((_) async {});
+    when(() => repo.saveConfirmedOffset(any(), any())).thenAnswer((_) async {});
+    when(() => bookRepo.updateCurrentPage(any(), any(), now: any(named: 'now')))
+        .thenAnswer((_) async => const Result.success(0));
     when(() => settingsStore.effectiveFor(any()))
         .thenAnswer((_) async => ReaderSettings.defaults);
     when(() => settingsStore.watchEffectiveFor(any()))
@@ -77,6 +83,7 @@ void main() {
       ReaderCubit(
         repository: repo,
         settingsStore: settingsStore,
+        bookRepository: bookRepo,
         parseRunner: parseRunner ?? okRunner,
         clock: clock ?? () => DateTime(2026, 6, 5, 9),
         bookmarkThrottle: bookmarkThrottle,
@@ -351,6 +358,168 @@ void main() {
     });
   });
 
+  group('ReaderCubit exit-commit (TC-R7-EXIT-001..007 + C3 tail)', () {
+    // pageSize 1500; book totalChars 90000 ⇒ 60 synthetic pages.
+    // A dwell-read advances the fake clock past T (1.5s) on each page so the
+    // tracker confirms the scrolled position.
+    const t = 1600; // ms ≥ dwell floor
+
+    /// Dwell-reads up to char offset [target] in [steps] equal scroll steps,
+    /// advancing [nowRef] by [t] ms per step so each page is confirmed.
+    Future<void> dwellReadTo(
+      ReaderCubit cubit,
+      _Now nowRef,
+      int target, {
+      int steps = 1,
+    }) async {
+      for (var i = 1; i <= steps; i++) {
+        cubit.onScrollOffset((target * i) ~/ steps);
+        nowRef.advance(const Duration(milliseconds: t));
+      }
+    }
+
+    test(
+        'TC-R7-EXIT-001: bookmark == confirmed → silent commit at confirmed; '
+        'updateCurrentPage called once; no dialog', () async {
+      final now = _Now(DateTime(2026, 6, 5, 9));
+      final cubit = build(clock: now.call);
+      await cubit.open(7);
+
+      // Dwell-read to offset 4500 (page 3) in one step, then settle.
+      await dwellReadTo(cubit, now, 4500);
+      await cubit.prepareExit(); // settles the final dwell
+
+      expect(cubit.confirmedPage, 3);
+      expect(cubit.bookmarkPage, 3);
+      expect(cubit.exitNeedsDialog, isFalse, reason: 'not ahead → no dialog');
+
+      await cubit.commitOnExit(save: false);
+      // page for offset 4500 == 3.
+      verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+          .called(1);
+      await cubit.close();
+    });
+
+    test('TC-R7-EXIT-002: skimmed ahead → exitNeedsDialog true', () async {
+      final now = _Now(DateTime(2026, 6, 5, 9));
+      final cubit = build(clock: now.call);
+      await cubit.open(7);
+
+      // Dwell-read to page ~3 (confirmed), then SKIM ahead to page ~10
+      // (dwell < T) and stop.
+      await dwellReadTo(cubit, now, 4500); // confirmed → page 3
+      cubit.onScrollOffset(15000); // skim ahead (page 10)
+      now.advance(const Duration(milliseconds: 200)); // < T
+      await cubit.prepareExit();
+
+      expect(cubit.confirmedPage, 3);
+      expect(cubit.bookmarkPage, 10);
+      expect(cubit.exitNeedsDialog, isTrue);
+      await cubit.close();
+    });
+
+    test('TC-R7-EXIT-003: Keep branch commits confirmed (page 3)', () async {
+      final now = _Now(DateTime(2026, 6, 5, 9));
+      final cubit = build(clock: now.call);
+      await cubit.open(7);
+      await dwellReadTo(cubit, now, 4500);
+      cubit.onScrollOffset(15000);
+      now.advance(const Duration(milliseconds: 200));
+      await cubit.prepareExit();
+
+      await cubit.commitOnExit(save: false); // Keep
+      verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+          .called(1);
+      await cubit.close();
+    });
+
+    test('TC-R7-EXIT-004: Save branch commits the bookmark (page 10)',
+        () async {
+      final now = _Now(DateTime(2026, 6, 5, 9));
+      final cubit = build(clock: now.call);
+      await cubit.open(7);
+      await dwellReadTo(cubit, now, 4500);
+      cubit.onScrollOffset(15000); // bookmark page 10
+      now.advance(const Duration(milliseconds: 200));
+      await cubit.prepareExit();
+
+      await cubit.commitOnExit(save: true); // Save the further page
+      verify(() => bookRepo.updateCurrentPage(7, 10, now: any(named: 'now')))
+          .called(1);
+      // and the confirmed offset persisted reflects the SAVED (bookmark) offset.
+      verify(() => repo.saveConfirmedOffset(7, 15000)).called(1);
+      await cubit.close();
+    });
+
+    test('TC-R7-EXIT-005: commit runs exactly once (back + background race)',
+        () async {
+      final now = _Now(DateTime(2026, 6, 5, 9));
+      final cubit = build(clock: now.call);
+      await cubit.open(7);
+      await dwellReadTo(cubit, now, 4500);
+
+      await cubit.commitOnExit(save: false);
+      await cubit.commitOnExit(save: false); // second call → no-op
+      await cubit.notifyExit(from: ReaderExitTrigger.background); // also no-op
+      verify(
+        () => bookRepo.updateCurrentPage(any(), any(), now: any(named: 'now')),
+      ).called(1);
+      await cubit.close();
+    });
+
+    test('TC-R7-EXIT-006: background commits confirmed via the same path',
+        () async {
+      final now = _Now(DateTime(2026, 6, 5, 9));
+      final cubit = build(clock: now.call);
+      await cubit.open(7);
+      await dwellReadTo(cubit, now, 4500);
+
+      await cubit.notifyExit(from: ReaderExitTrigger.background);
+      verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+          .called(1);
+      await cubit.close();
+    });
+
+    test(
+        'TC-R7-EXIT-007: a commit failure is returned typed; no throw (reader '
+        'still exits)', () async {
+      when(
+        () => bookRepo.updateCurrentPage(any(), any(), now: any(named: 'now')),
+      ).thenAnswer(
+        (_) async => const Result.failure(DatabaseFailure('boom')),
+      );
+      final now = _Now(DateTime(2026, 6, 5, 9));
+      final cubit = build(clock: now.call);
+      await cubit.open(7);
+      await dwellReadTo(cubit, now, 4500);
+      await cubit.prepareExit();
+
+      final result = await cubit.commitOnExit(save: false);
+      expect(result, isNotNull);
+      expect(result!.isFailure, isTrue);
+      expect(result.failureOrNull, isA<DatabaseFailure>());
+      await cubit.close();
+    });
+
+    test(
+        'C3 tail rule: confirmed offset reaching totalChars commits totalPages '
+        '(finishedAt sets)', () async {
+      final now = _Now(DateTime(2026, 6, 5, 9));
+      final cubit = build(clock: now.call);
+      await cubit.open(7); // totalChars 90000 ⇒ totalPages 60
+
+      // Dwell-read to the exact end of the book (offset == totalChars).
+      await dwellReadTo(cubit, now, 90000);
+      await cubit.prepareExit();
+
+      await cubit.commitOnExit(save: false);
+      // Tail rule: commit totalPages (60), not pageForOffset(90000) (== 59).
+      verify(() => bookRepo.updateCurrentPage(7, 60, now: any(named: 'now')))
+          .called(1);
+      await cubit.close();
+    });
+  });
+
   group('ReaderCubit interface-only deps (TC-R6-CUBIT-010)', () {
     test('constructor takes repository + settings-store INTERFACES only', () {
       // Compile-time guarantee: the mocks implement the domain interfaces, no
@@ -358,9 +527,22 @@ void main() {
       final cubit = ReaderCubit(
         repository: MockReaderRepository(),
         settingsStore: MockReaderSettingsStore(),
+        bookRepository: MockBookRepository(),
       );
       expect(cubit, isA<ReaderCubit>());
       cubit.close();
     });
   });
+}
+
+/// A mutable fake clock: `call()` returns the current instant; [advance] moves
+/// it forward so the cubit's dwell measurement is deterministic (no real timer).
+class _Now {
+  _Now(this._now);
+
+  DateTime _now;
+
+  DateTime call() => _now;
+
+  void advance(Duration d) => _now = _now.add(d);
 }

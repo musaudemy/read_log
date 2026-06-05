@@ -1,6 +1,6 @@
 ---
 name: sp-r5-library-shelves-ui
-status: ongoing
+status: done
 created: 2026-06-05
 parent: fb2-reader-feature
 ---

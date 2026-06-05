@@ -20,6 +20,7 @@ import '../domain/book_reading_entry.dart';
 import '../domain/book_repository.dart';
 import '../domain/import_preview.dart';
 import 'book_file_store.dart';
+import 'cover_store.dart';
 
 /// Drift-backed [BookRepository].
 ///
@@ -35,9 +36,11 @@ class BookRepositoryImpl implements BookRepository {
     this._entryDao,
     this._reminderScheduler,
     this._fileStore, {
+    CoverStore? coverStore,
     IdGenerator newId = uuidV4,
     DateTime Function() clock = DateTime.now,
-  })  : _newId = newId,
+  })  : _coverStore = coverStore,
+        _newId = newId,
         _clock = clock;
 
   final AppDatabase _db;
@@ -56,11 +59,21 @@ class BookRepositoryImpl implements BookRepository {
   /// storage, hashes for dedupe, resolves/deletes them.
   final BookFileStore _fileStore;
 
+  /// The cover extract/cache seam (sp-r5): the FB2 `<coverpage>` is extracted at
+  /// commit and cached by book uuid (no schema change). Nullable so a repo built
+  /// without a cover store (a few legacy data-layer specs) still works — covers
+  /// are a cosmetic concern, never an import-blocking dependency.
+  final CoverStore? _coverStore;
+
   /// The id seam (ADR-7): mints the client-generated UUID stamped on a freshly
   /// imported book row (the same generator the migration backfill uses).
   final IdGenerator _newId;
 
   // ---- Reads (reactive) -----------------------------------------------------
+
+  @override
+  Stream<List<Book>> watchAllBooks() =>
+      _bookDao.watchAllBooks().map((rows) => rows.map(_toDomain).toList());
 
   @override
   Stream<List<Book>> watchActiveBooks() =>
@@ -106,55 +119,13 @@ class BookRepositoryImpl implements BookRepository {
   // ---- Writes (Result-returning) -------------------------------------------
 
   @override
-  Future<Result<int>> addBook({
-    required String title,
-    required String author,
-    required int totalPages,
-    required int startPage,
-    required DateTime now,
-  }) async {
-    try {
-      final id = await _bookDao.insertBook(
-        BooksCompanion.insert(
-          title: title,
-          author: Value(author),
-          totalPages: totalPages,
-          startPage: Value(startPage),
-          // A book started partway begins at its baseline page.
-          currentPage: Value(startPage),
-          createdAt: now,
-        ),
-      );
-      return Result.success(id);
-    } catch (error) {
-      return Result.failure(DatabaseFailure.from(error));
-    }
-  }
-
-  @override
-  Future<Result<void>> updateBook(Book book) async {
-    try {
-      await _bookDao.updateById(
-        book.id,
-        BooksCompanion(
-          title: Value(book.title),
-          author: Value(book.author),
-          totalPages: Value(book.totalPages),
-          startPage: Value(book.startPage),
-        ),
-      );
-      return const Result.success(null);
-    } catch (error) {
-      return Result.failure(DatabaseFailure.from(error));
-    }
-  }
-
-  @override
   Future<Result<void>> deleteBook(int id) async {
     try {
-      // Capture the backing file path BEFORE the row is gone (the file is
-      // removed only AFTER a successful row delete — Eng 6B).
-      final filePath = (await _bookDao.getById(id))?.filePath;
+      // Capture the backing file path + uuid BEFORE the row is gone (the file +
+      // cached cover are removed only AFTER a successful row delete — Eng 6B).
+      final row = await _bookDao.getById(id);
+      final filePath = row?.filePath;
+      final uuid = row?.uuid;
 
       await _bookDao.deleteBook(id);
 
@@ -170,6 +141,11 @@ class BookRepositoryImpl implements BookRepository {
       // no-op (TC-R3-IMPORT-006).
       if (filePath != null) {
         await _fileStore.delete(filePath);
+      }
+      // Drop the cached cover too (idempotent — a coverless / legacy book is a
+      // no-op). Keyed by uuid; the cover store is a cosmetic seam (may be null).
+      if (uuid != null) {
+        await _coverStore?.delete(uuid);
       }
       return const Result.success(null);
     } catch (error) {
@@ -357,6 +333,7 @@ class BookRepositoryImpl implements BookRepository {
 
     // 3. Insert the linked row. If this throws, roll the copied file back so the
     //    copy-then-insert order never leaves an orphan file (Eng 6A).
+    final uuid = _newId();
     try {
       final id = await _bookDao.insertBook(
         BooksCompanion.insert(
@@ -366,7 +343,7 @@ class BookRepositoryImpl implements BookRepository {
           // AC-R6); the synthetic-page engine is the single home of the math.
           totalPages: SyntheticPages.totalPages(totalChars),
           createdAt: _clock(),
-          uuid: Value(_newId()),
+          uuid: Value(uuid),
           format: const Value('fb2'),
           filePath: Value(relPath),
           fileHash: Value(hash),
@@ -375,6 +352,11 @@ class BookRepositoryImpl implements BookRepository {
           seriesIndex: Value(resolved.seriesIndex),
         ),
       );
+      // 4. Extract + cache the FB2 cover keyed by the book uuid (no schema
+      //    change — sp-r5). Best-effort: a parse/decode/write failure here is a
+      //    cosmetic degrade (the card shows the placeholder), never an
+      //    import-blocking error, so it is swallowed inside the store.
+      await _cacheCover(uuid, bytes);
       return Result.success(id);
     } catch (error) {
       // Orphan avoidance: the row insert failed → remove the file we just copied
@@ -384,10 +366,72 @@ class BookRepositoryImpl implements BookRepository {
     }
   }
 
+  /// See [BookRepository.resetReadingProgress]. Wipes a book back to its baseline
+  /// for a deliberate re-read (AC-R15), inside **one** [AppDatabase.transaction]
+  /// so the entry-wipe and the book-row reset can never desync (a failure rolls
+  /// the whole thing back — TC-R7-RESET-002). After it: the book has no reading
+  /// entries (so it no longer contributes to today's total / streak / habits —
+  /// AC-R16), `currentPage == startPage`, `finishedAt == null`, and both reading
+  /// positions (`confirmedOffset` / `bookmarkOffset`) are back at the start.
+  /// No clamp / delta math here — reset is a wipe, not a write (AC-NF5 untouched).
   @override
-  Future<Result<void>> resetReadingProgress(int bookId) {
-    // Implemented in sp-r7 (transactional entry wipe + offset/finished reset).
-    throw UnimplementedError('resetReadingProgress is implemented in sp-r7');
+  Future<Result<void>> resetReadingProgress(int bookId) async {
+    try {
+      await _db.transaction(() async {
+        final book = await _bookDao.getById(bookId);
+        if (book == null) {
+          throw const DatabaseFailure('That book no longer exists.');
+        }
+
+        // 1st write: clear this book's reading history (only this book's rows).
+        await _entryDao.deleteForBook(bookId);
+
+        // 2nd write: reset the derived book row to its baseline — currentPage to
+        // the start page, finishedAt cleared, both char-offset positions to 0.
+        await _bookDao.updateById(
+          bookId,
+          BooksCompanion(
+            currentPage: Value(book.startPage),
+            finishedAt: const Value(null),
+            confirmedOffset: const Value(0),
+            bookmarkOffset: const Value(0),
+          ),
+        );
+      });
+      return const Result.success(null);
+    } on DatabaseFailure catch (failure) {
+      return Result.failure(failure);
+    } catch (error) {
+      return Result.failure(DatabaseFailure.from(error));
+    }
+  }
+
+  /// Parses [bytes] (already in memory from the copy step) and caches the FB2
+  /// cover under [uuid]. Best-effort: a malformed file or a missing/decode-bad
+  /// cover simply leaves no cached cover (the card falls back to the
+  /// placeholder). Never throws — covers are cosmetic.
+  Future<void> _cacheCover(String uuid, List<int> bytes) async {
+    final store = _coverStore;
+    if (store == null) return;
+    try {
+      final doc = Fb2Parser.parse(bytes);
+      await store.extractFromDocument(uuid, doc);
+    } on Fb2ParseException {
+      // Already imported successfully above (the metadata parsed in
+      // previewImport); a re-parse hiccup just means no cover. Swallow.
+    } catch (_) {
+      // Any other cover-extraction failure is non-fatal.
+    }
+  }
+
+  @override
+  Future<String?> coverPath(int bookId) async {
+    final store = _coverStore;
+    if (store == null) return null;
+    final uuid = (await _bookDao.getById(bookId))?.uuid;
+    if (uuid == null) return null;
+    final file = await store.coverFile(uuid);
+    return file?.path;
   }
 
   // ---- Mapping --------------------------------------------------------------
@@ -403,6 +447,15 @@ class BookRepositoryImpl implements BookRepository {
         finishedAt: row.finishedAt,
         reminderEnabled: row.reminderEnabled,
         reminderTime: row.reminderTime,
+        uuid: row.uuid,
+        format: row.format,
+        filePath: row.filePath,
+        fileHash: row.fileHash,
+        totalChars: row.totalChars,
+        seriesName: row.seriesName,
+        seriesIndex: row.seriesIndex,
+        bookmarkOffset: row.bookmarkOffset,
+        confirmedOffset: row.confirmedOffset,
       );
 
   BookReadingEntry _entryToDomain(ReadingEntryRow row) => BookReadingEntry(

@@ -126,6 +126,13 @@ class ReadingEntryDao extends DatabaseAccessor<AppDatabase>
   /// before reinserting (SP-10 / AC-5).
   Future<int> deleteAllEntries() => delete(readingEntries).go();
 
+  /// Deletes all reading entries for [bookId]. Backs the transactional
+  /// **reset reading progress** path (sp-r7 / AC-R15): clearing a single book's
+  /// history for a deliberate re-read, without touching other books' entries.
+  /// Returns the number of rows removed.
+  Future<int> deleteForBook(int bookId) =>
+      (delete(readingEntries)..where((e) => e.bookId.equals(bookId))).go();
+
   /// Reactive stream of all entries whose date is within
   /// `[startIso, endIso]` (inclusive), ascending by date.
   Stream<List<ReadingEntryRow>> watchEntriesInRange(

@@ -10,6 +10,12 @@ import 'import_preview.dart';
 /// live on any write (AC-09). Write paths return a [Result] so failures arrive
 /// as named [Failure]s, never raw Drift exceptions (AC-18).
 abstract interface class BookRepository {
+  /// **Every** book (active + finished), newest first; emits on every write.
+  /// The 3-shelf library (sp-r5) subscribes to this single stream and derives
+  /// Reading / Not started / Finished **in the cubit** (Eng C9 / L11) — never
+  /// three separate DB watch queries.
+  Stream<List<Book>> watchAllBooks();
+
   /// Active (unfinished) books, newest first; emits on every write.
   Stream<List<Book>> watchActiveBooks();
 
@@ -31,19 +37,6 @@ abstract interface class BookRepository {
   /// [limit]. Reactive so the book-detail history reflects a page update live
   /// (AC-09). Powers the "recent entries" list on the detail page (SP-05).
   Stream<List<BookReadingEntry>> watchRecentEntries(int bookId, {int limit});
-
-  /// Creates a new book; on success returns the assigned id.
-  Future<Result<int>> addBook({
-    required String title,
-    required String author,
-    required int totalPages,
-    required int startPage,
-    required DateTime now,
-  });
-
-  /// Updates a book's editable details (title/author/totalPages/startPage).
-  /// Does not touch `currentPage`/`finishedAt` — see [updateCurrentPage].
-  Future<Result<void>> updateBook(Book book);
 
   /// Deletes a book; its reading entries cascade-delete (AC-03). Also cancels
   /// any scheduled reminder for the book (SP-H4 AC5 / R-4 — cancel-on-delete).
@@ -120,4 +113,11 @@ abstract interface class BookRepository {
   /// / `currentPage` to the baseline and clears `finishedAt`. Implemented in
   /// sp-r7.
   Future<Result<void>> resetReadingProgress(int bookId);
+
+  /// The absolute path of the book's cached cover image (extracted from the FB2
+  /// `<coverpage>` at import and stored by uuid — sp-r5), or `null` when the
+  /// book has no cover / no cached file. The library card (sp-r5) loads this
+  /// with `Image.file`; a `null` result drives the typographic placeholder.
+  /// Read-only and cosmetic — never part of the manual-write surface (AC-R6).
+  Future<String?> coverPath(int bookId);
 }

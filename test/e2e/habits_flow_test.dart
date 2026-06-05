@@ -6,8 +6,9 @@
 // The habit companion to `test/e2e/golden_flow_test.dart`. It drives the REAL
 // production DI graph (`registerDatabaseDependencies`) over a REAL in-memory
 // Drift database — the real `HabitRepositoryImpl`, `HabitsCubit`,
-// `HabitDetailCubit`, the real `ProgressUpdateCubit` for page logging, the real
-// `ProgressEngine.currentStreak` + `HabitEngine.isMet` math, the real
+// `HabitDetailCubit`, the unchanged `BookRepository.updateCurrentPage` engine
+// call for page logging (sp-r5: the manual page editor was removed — AC-R6), the
+// real `ProgressEngine.currentStreak` + `HabitEngine.isMet` math, the real
 // `BackupService`, and the real reactive `.watch()` streams the screens bind to
 // — through the exact parent-mandated habit script:
 //
@@ -52,17 +53,18 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:read_log/core/database/app_database.dart';
+import 'package:read_log/core/database/daos/book_dao.dart';
 import 'package:read_log/core/di/locator.dart';
 import 'package:read_log/core/notifications/reminder_scheduler.dart';
 import 'package:read_log/core/utils/date_range.dart';
 import 'package:read_log/features/backup/data/backup_service.dart';
 import 'package:read_log/features/books/domain/book_repository.dart';
-import 'package:read_log/features/books/presentation/cubit/progress_update_cubit.dart';
 import 'package:read_log/features/habits/domain/habit.dart';
 import 'package:read_log/features/habits/domain/habit_repository.dart';
 import 'package:read_log/features/habits/presentation/cubit/habit_detail_cubit.dart';
 import 'package:read_log/features/habits/presentation/cubit/habits_cubit.dart';
 
+import '../helpers/db_harness.dart';
 import '../helpers/noop_scheduler.dart';
 
 void main() {
@@ -124,12 +126,12 @@ void main() {
   // Helpers that read the REAL cubits/repos the way the UI does.
   // ---------------------------------------------------------------------------
 
-  /// Builds a [ProgressUpdateCubit] for [bookId] exactly as `BookDetailPage`
-  /// does (the registered factory already bakes in the fixed clock).
-  Future<ProgressUpdateCubit> editorFor(int bookId) async {
-    final book = await getIt<BookRepository>().getBook(bookId);
-    return getIt<ProgressUpdateCubit>(param1: book);
-  }
+  // sp-r5 retarget: the manual `ProgressUpdateCubit` / `repo.addBook` write
+  // surface was removed (AC-R6). Page logging now drives the unchanged engine
+  // call `BookRepository.updateCurrentPage(...)` directly — the same call the
+  // reader exit drives (sp-r6/r7) — and books are seeded via the DAO insert path
+  // (import/restore-only, not a manual UI surface). Habit *derivation* (the
+  // focus of this flow) is unchanged.
 
   /// A snapshot of the habit's DERIVED state for the relaunch equality compare:
   /// the habit identity + today's met flag + the current streak (the visible
@@ -200,16 +202,15 @@ void main() {
       // stays 0 (the day is not met — the headline ACH-13 guarantee: a "≥50
       // pages" habit must NOT count a 30-page day, which feeding raw entry-dates
       // would wrongly do). This is the count-streak-from-met-days contract.
-      final dune = (await bookRepo.addBook(
+      final dune = await seedBook(
+        getIt<BookDao>(),
         title: 'Dune',
         author: 'Frank Herbert',
         totalPages: duneTotal,
         startPage: 0,
-        now: fixedNow,
-      ))
-          .dataOrNull!;
-      final duneEditor = await editorFor(dune);
-      await duneEditor.setPage(30);
+        createdAt: fixedNow,
+      );
+      await bookRepo.updateCurrentPage(dune, 30, now: fixedNow);
 
       // Await the row reflecting 30 pages logged but still NOT met (✗): the
       // nudge says 20 pages to go (50 − 30).
@@ -244,7 +245,7 @@ void main() {
       // ---- Step d: log +25 more on book #1 (55 total) → ✓, streak 1 -------
       // 55 ≥ 50 → today flips ✗→✓ and the current streak becomes 1, proving the
       // grid + streak ride the same live Drift `.watch()` stream (ACH-12).
-      await duneEditor.setPage(55);
+      await bookRepo.updateCurrentPage(dune, 55, now: fixedNow);
       final metState = await habitsCubit.stream.firstWhere(
         (s) =>
             s is HabitsLoaded && s.items.isNotEmpty && s.items.first.todayMet,
@@ -288,16 +289,15 @@ void main() {
       // Global today total becomes 55 + 10 = 65 (still ≥ 50). The habit reads
       // the SUM across ALL books, so a 2nd simultaneous book's pages count
       // toward the SAME global habit — the habit stays met.
-      final sapiens = (await bookRepo.addBook(
+      final sapiens = await seedBook(
+        getIt<BookDao>(),
         title: 'Sapiens',
         author: 'Yuval Noah Harari',
         totalPages: sapiensTotal,
         startPage: 0,
-        now: fixedNow,
-      ))
-          .dataOrNull!;
-      final sapiensEditor = await editorFor(sapiens);
-      await sapiensEditor.setPage(10);
+        createdAt: fixedNow,
+      );
+      await bookRepo.updateCurrentPage(sapiens, 10, now: fixedNow);
 
       // The global per-day total the habit sees is now 65 (proves both books are
       // summed): the today cell stays ✓ and the streak stays 1 across the two
@@ -328,8 +328,6 @@ void main() {
 
       await habitsCubit.close();
       await detailCubit.close();
-      await duneEditor.close();
-      await sapiensEditor.close();
 
       // ---- Step g: relaunch → habit + derived grid + streak persist -------
       // Persistence across a real restart needs an on-disk store (an in-memory

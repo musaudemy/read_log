@@ -32,6 +32,12 @@ void main() {
   Future<void> pumpApp(WidgetTester tester, {int todayTotalValue = 0}) async {
     await tester.pumpWidget(const ReadLogApp());
     await tester.pump();
+    // The 3-shelf library (sp-r5) subscribes to the SINGLE watchAllBooks stream;
+    // seed it (empty) so BookshelfCubit leaves BookshelfLoading — otherwise the
+    // Books tab spins a CircularProgressIndicator forever and pumpAndSettle never
+    // returns. (activeBooks/finishedBooks are the legacy split, retained for any
+    // spec that still drives them, but no longer what the library reads.)
+    di.allBooks.add(const []);
     di.activeBooks.add(const []);
     di.finishedBooks.add(const []);
     di.streak.add(0);
@@ -50,10 +56,11 @@ void main() {
     expect(find.byType(HomeShell), findsOneWidget);
 
     // First run: the app-bar today-total reads an intentional 0, and the Books
-    // tab shows its "Add your first book" empty state.
+    // tab shows its first-run import-guidance empty state (sp-r5 replaced the old
+    // "Add your first book" text-row list with the FB2 import funnel — AC-R6).
     expect(find.byKey(const Key('app_bar_today_total')), findsWidgets);
     expect(find.text('0'), findsWidgets);
-    expect(find.text('Add your first book'), findsOneWidget);
+    expect(find.text('Import a book to start reading'), findsOneWidget);
   });
 
   testWidgets(
@@ -78,6 +85,9 @@ void main() {
     final router = buildRouter();
     await tester.pumpWidget(ReadLogApp(router: router));
     await tester.pump();
+    // Seed the single watchAllBooks stream so the library leaves BookshelfLoading
+    // (see pumpApp above) — without it pumpAndSettle hangs on the spinner.
+    di.allBooks.add(const []);
     di.activeBooks.add(const []);
     di.finishedBooks.add(const []);
     di.streak.add(0);

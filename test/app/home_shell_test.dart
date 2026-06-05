@@ -21,7 +21,8 @@ import 'package:read_log/core/database/daos/reading_entry_dao.dart';
 import 'package:read_log/core/di/locator.dart';
 import 'package:read_log/features/books/domain/book.dart';
 import 'package:read_log/features/books/domain/book_repository.dart';
-import 'package:read_log/features/books/presentation/cubit/books_cubit.dart';
+import 'package:read_log/features/books/presentation/cubit/bookshelf_cubit.dart';
+import 'package:read_log/features/books/presentation/cubit/import_cubit.dart';
 import 'package:read_log/features/habits/domain/habit.dart';
 import 'package:read_log/features/habits/domain/habit_repository.dart';
 import 'package:read_log/features/habits/presentation/cubit/habits_cubit.dart';
@@ -37,6 +38,7 @@ void main() {
   late MockStatisticsRepository statsRepo;
   late MockHabitRepository habitRepo;
   late MockReadingEntryDao entryDao;
+  late StreamController<List<Book>> allBooks;
   late StreamController<List<Book>> activeBooks;
   late StreamController<List<Book>> finishedBooks;
   late StreamController<int> todayTotal;
@@ -54,6 +56,7 @@ void main() {
     statsRepo = MockStatisticsRepository();
     habitRepo = MockHabitRepository();
     entryDao = MockReadingEntryDao();
+    allBooks = StreamController<List<Book>>.broadcast();
     activeBooks = StreamController<List<Book>>.broadcast();
     finishedBooks = StreamController<List<Book>>.broadcast();
     todayTotal = StreamController<int>.broadcast();
@@ -61,9 +64,11 @@ void main() {
     activeHabits = StreamController<List<Habit>>.broadcast();
     habitTotals = StreamController<List<DatePagesRow>>.broadcast();
 
-    // ---- BookRepository: empty lists (Books tab shows its empty state) -------
+    // ---- BookRepository: empty library (Books tab shows its empty state) -----
+    when(bookRepo.watchAllBooks).thenAnswer((_) => allBooks.stream);
     when(bookRepo.watchActiveBooks).thenAnswer((_) => activeBooks.stream);
     when(bookRepo.watchFinishedBooks).thenAnswer((_) => finishedBooks.stream);
+    when(() => bookRepo.coverPath(any())).thenAnswer((_) async => null);
 
     // ---- HabitRepository + ReadingEntryDao: empty (Habits tab empty state) ---
     when(habitRepo.watchActiveHabits).thenAnswer((_) => activeHabits.stream);
@@ -91,7 +96,12 @@ void main() {
       ..registerLazySingleton<StatisticsRepository>(() => statsRepo)
       ..registerLazySingleton<HabitRepository>(() => habitRepo)
       ..registerLazySingleton<ReadingEntryDao>(() => entryDao)
-      ..registerFactory<BooksCubit>(() => BooksCubit(getIt<BookRepository>()))
+      ..registerFactory<BookshelfCubit>(
+        () => BookshelfCubit(getIt<BookRepository>()),
+      )
+      ..registerFactory<ImportCubit>(
+        () => ImportCubit(getIt<BookRepository>(), pick: () async => null),
+      )
       ..registerFactory<StatisticsCubit>(
         () => StatisticsCubit(getIt<StatisticsRepository>(), clock: fixedNow),
       )
@@ -116,6 +126,7 @@ void main() {
 
   tearDown(() async {
     await getIt.reset();
+    await allBooks.close();
     await activeBooks.close();
     await finishedBooks.close();
     await todayTotal.close();
@@ -154,6 +165,7 @@ void main() {
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     // First frame built the tabs and their cubits subscribed to these streams.
     await tester.pump();
+    allBooks.add(const []);
     activeBooks.add(const []);
     finishedBooks.add(const []);
     streak.add(0);
@@ -243,10 +255,12 @@ void main() {
       // The IndexedStack keeps both tabs alive (offstage), so the "active" tab
       // is judged by what is HIT-TESTABLE (visible/on top), not merely present.
 
-      // Starts on Books: its add-book FAB is on top and the nav bar reflects 0.
+      // Starts on Books: its import affordance is on top (the empty library
+      // shows the first-run import CTA, keyed `import_book_fab`) and the nav bar
+      // reflects 0.
       expect(selectedIndex(), 0);
       expect(
-        find.byKey(const Key('add_book_fab')).hitTestable(),
+        find.byKey(const Key('import_book_fab')).hitTestable(),
         findsOneWidget,
       );
 
@@ -254,9 +268,12 @@ void main() {
       await tester.tap(find.byKey(const Key('tab_stats')));
       await tester.pumpAndSettle();
 
-      // Now the nav bar reflects Stats and the Books FAB is no longer on top.
+      // Now the nav bar reflects Stats and the Books import affordance is gone.
       expect(selectedIndex(), 2);
-      expect(find.byKey(const Key('add_book_fab')).hitTestable(), findsNothing);
+      expect(
+        find.byKey(const Key('import_book_fab')).hitTestable(),
+        findsNothing,
+      );
       // The Stats content (its empty-state copy) is reachable.
       expect(find.text('Log some pages to see your stats.'), findsWidgets);
 
@@ -265,7 +282,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(selectedIndex(), 0);
       expect(
-        find.byKey(const Key('add_book_fab')).hitTestable(),
+        find.byKey(const Key('import_book_fab')).hitTestable(),
         findsOneWidget,
       );
     });
@@ -297,23 +314,34 @@ void main() {
         find.byKey(const Key('add_habit_fab')).hitTestable(),
         findsOneWidget,
       );
-      // The Books FAB is no longer on top.
-      expect(find.byKey(const Key('add_book_fab')).hitTestable(), findsNothing);
+      // The Books import affordance is no longer on top.
+      expect(
+        find.byKey(const Key('import_book_fab')).hitTestable(),
+        findsNothing,
+      );
 
       // No habit-status indicator on the app bar — the headline stays the
       // today-total label only (user pick). The app bar still shows "0".
       expect(find.byKey(const Key('app_bar_today_total')), findsWidgets);
     });
 
-    testWidgets('FAB on Books pushes /book/new', (tester) async {
+    testWidgets(
+        'Books import affordance triggers the import funnel (no manual '
+        'add-book route — AC-R6)', (tester) async {
       await pumpShell(tester);
       todayTotal.add(0);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('add_book_fab')));
+      // The empty library shows the first-run import CTA (keyed import_book_fab).
+      // Tapping it runs the import funnel (a no-op picker in tests) — there is no
+      // /book/new route to navigate to anymore.
+      expect(find.byKey(const Key('import_book_fab')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('import_book_fab')));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('route_book_new')), findsOneWidget);
+      // No crash; still on the shell (the picker returned null ≡ cancelled).
+      expect(tester.takeException(), isNull);
+      expect(find.byType(HomeShell), findsOneWidget);
     });
 
     testWidgets('Settings action in the app bar pushes /settings',

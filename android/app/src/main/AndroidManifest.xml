@@ -32,6 +32,41 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- AC-IMPORT-INTENT (sp-r5): "Open with → ReadLog" / "Share to
+                 ReadLog" for `.fb2` e-books routes the OS-supplied file into the
+                 in-app import funnel. FB2 has no registered MIME, so we match on
+                 BOTH the (commonly mislabelled) MIME types AND the `.fb2` path
+                 suffix across the content/file/http(s) schemes — the broadest
+                 net that still only catches `.fb2`. The Dart-side handler that
+                 reads the incoming URI and starts `ImportCubit.importFromUri`
+                 is device-only and is wired in sp-r9 (see Fb2IntentHandler /
+                 TC-R9-INT-002). -->
+            <intent-filter android:label="Import to ReadLog">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:mimeType="application/x-fictionbook+xml" />
+                <data android:mimeType="application/fb2" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/xml" />
+                <data android:mimeType="*/*" />
+                <data android:host="*" />
+                <data android:pathPattern=".*\\.fb2" />
+                <data android:pathPattern=".*\\..*\\.fb2" />
+            </intent-filter>
+            <!-- "Share → ReadLog" of a single `.fb2` (e.g. from a file manager
+                 or browser download). Same import funnel. -->
+            <intent-filter android:label="Import to ReadLog">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/x-fictionbook+xml" />
+                <data android:mimeType="application/fb2" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
         </activity>
         <!-- SP-H4 — flutter_local_notifications scheduled-notification receivers.
              ScheduledNotificationReceiver fires the daily reminder at its time;

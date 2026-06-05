@@ -13,13 +13,13 @@ import '../utils/id_generator.dart';
 import '../../features/backup/data/backup_service.dart';
 import '../../features/backup/presentation/cubit/backup_cubit.dart';
 import '../../features/books/data/book_file_store.dart';
+import '../../features/books/data/cover_store.dart';
 import '../../features/books/data/book_repository_impl.dart';
 import '../../features/books/domain/book.dart';
 import '../../features/books/domain/book_repository.dart';
-import '../../features/books/presentation/cubit/book_form_cubit.dart';
 import '../../features/books/presentation/cubit/book_reminder_cubit.dart';
-import '../../features/books/presentation/cubit/books_cubit.dart';
-import '../../features/books/presentation/cubit/progress_update_cubit.dart';
+import '../../features/books/presentation/cubit/bookshelf_cubit.dart';
+import '../../features/books/presentation/cubit/import_cubit.dart';
 import '../../features/habits/data/habit_repository_impl.dart';
 import '../../features/habits/domain/habit.dart';
 import '../../features/habits/domain/habit_repository.dart';
@@ -73,6 +73,7 @@ Future<void> configureDependencies({
   ReminderScheduler? reminderScheduler,
   IdGenerator? newId,
   BookFileStore? fileStore,
+  CoverStore? coverStore,
 }) async {
   final idGen = newId ?? uuidV4;
   final db = database ?? await AppDatabase.open(newId: idGen);
@@ -85,6 +86,9 @@ Future<void> configureDependencies({
       (database == null
           ? await BookFileStore.open(newId: idGen)
           : _tempBookFileStore(idGen));
+  // The cover store (sp-r5) — same injected-seam discipline as the file store.
+  final covers = coverStore ??
+      (database == null ? await CoverStore.open() : _tempCoverStore());
   registerDatabaseDependencies(
     db,
     clock: clock,
@@ -92,6 +96,7 @@ Future<void> configureDependencies({
     reminderScheduler: reminderScheduler,
     newId: idGen,
     fileStore: store,
+    coverStore: covers,
   );
 }
 
@@ -100,6 +105,12 @@ Future<void> configureDependencies({
 BookFileStore _tempBookFileStore(IdGenerator newId) => BookFileStore(
       booksDir: Directory(p.join(Directory.systemTemp.path, 'read_log_books')),
       newId: newId,
+    );
+
+/// A `systemTemp`-rooted [CoverStore] for tests that inject an in-memory DB but
+/// no explicit cover store — keeps the DI graph buildable without `path_provider`.
+CoverStore _tempCoverStore() => CoverStore(
+      coversDir: Directory(p.join(Directory.systemTemp.path, 'read_log_covers')),
     );
 
 /// Registers the [db] and everything that composes it as singletons.
@@ -122,6 +133,7 @@ void registerDatabaseDependencies(
   ReminderScheduler? reminderScheduler,
   IdGenerator? newId,
   BookFileStore? fileStore,
+  CoverStore? coverStore,
 }) {
   // One app-wide clock for every "today"-dependent collaborator (parent
   // contract: no hidden DateTime.now()). Production ⇒ the real wall clock.
@@ -133,10 +145,13 @@ void registerDatabaseDependencies(
   // The FB2 file store (sp-r3). Defaulted to a `systemTemp`-rooted store when a
   // test registers directly without one (no `path_provider` access).
   final store = fileStore ?? _tempBookFileStore(idGen);
+  // The cover store (sp-r5). Same default-to-temp discipline as the file store.
+  final covers = coverStore ?? _tempCoverStore();
   getIt
     ..registerSingleton<AppDatabase>(db)
     ..registerSingleton<IdGenerator>(idGen)
     ..registerSingleton<BookFileStore>(store)
+    ..registerSingleton<CoverStore>(covers)
     ..registerSingleton<ReminderScheduler>(
       reminderScheduler ?? LocalNotificationsReminderScheduler(clock: nowFn),
       dispose: (scheduler) => scheduler.dispose(),
@@ -156,6 +171,7 @@ void registerDatabaseDependencies(
         getIt<ReadingEntryDao>(),
         getIt<ReminderScheduler>(),
         getIt<BookFileStore>(),
+        coverStore: getIt<CoverStore>(),
         newId: getIt<IdGenerator>(),
         clock: nowFn,
       ),
@@ -204,22 +220,17 @@ void registerDatabaseDependencies(
       () => BackupCubit(getIt<BackupService>()),
     )
     // ---- Books feature cubits (factories — fresh per screen) --------------
-    ..registerFactory<BooksCubit>(
-      () => BooksCubit(getIt<BookRepository>()),
+    // The 3-shelf library (sp-r5): ONE watchAllBooks() stream split in the cubit
+    // (Eng C9) into Reading / Not started / Finished. Replaces the old
+    // active/finished BooksCubit.
+    ..registerFactory<BookshelfCubit>(
+      () => BookshelfCubit(getIt<BookRepository>()),
     )
-    // `editing` is the book being edited, or null for the add form.
-    ..registerFactoryParam<BookFormCubit, Book?, void>(
-      (editing, _) => BookFormCubit(getIt<BookRepository>(), editing: editing),
-    )
-    // The book whose page is being updated on the detail screen. Uses the
-    // app-wide clock so the day a page-update is filed under matches the
-    // headline/stats date (the write date must agree with "today").
-    ..registerFactoryParam<ProgressUpdateCubit, Book, void>(
-      (book, _) => ProgressUpdateCubit(
-        getIt<BookRepository>(),
-        book: book,
-        clock: nowFn,
-      ),
+    // The FB2 import flow (sp-r5): file_picker → previewImport → metadata sheet
+    // → commitImport. The ONLY way to add a book (AC-R6). The file picker is the
+    // default seam; tests inject a fake picker.
+    ..registerFactory<ImportCubit>(
+      () => ImportCubit(getIt<BookRepository>()),
     )
     // The per-book reminder toggle (SP-H4): orchestrates permission → persist →
     // schedule/cancel over the repo + the one ReminderScheduler seam.
@@ -256,6 +267,10 @@ void registerDatabaseDependencies(
       () => ReaderCubit(
         repository: getIt<ReaderRepository>(),
         settingsStore: getIt<ReaderSettingsStore>(),
+        // The exit-commit drives the **unchanged** updateCurrentPage engine
+        // (AC-NF5) so a reader close updates the headline / streak / habits
+        // (AC-R16) — the reader is a new caller, not new math.
+        bookRepository: getIt<BookRepository>(),
         clock: nowFn,
       ),
     )
