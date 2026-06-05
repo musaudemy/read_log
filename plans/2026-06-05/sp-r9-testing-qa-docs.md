@@ -1,6 +1,6 @@
 ---
 name: sp-r9-testing-qa-docs
-status: ongoing
+status: done
 created: 2026-06-05
 parent: fb2-reader-feature
 ---

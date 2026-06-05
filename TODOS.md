@@ -2,12 +2,84 @@
 
 Open and deliberately-deferred work. Each item says **why** it was deferred and
 **what's already in place**, so a future session can pick it up without re-deriving
-the context. Nothing here is a bug — the shipped product is green (522 tests,
-analyze 0, QA 97/100).
+the context. Nothing here is a bug — the shipped product is green (709 tests,
+analyze 0, QA 97/100 for the FB2 reader epic; schema v3 / backup v3).
 
 **Format:** `[ ]` open · `[~]` partially in place (hook/interim landed) · `[x]` done.
 Newest section first. See `CLAUDE.md` and `docs/architecture.md` for the surrounding
 design; see the plans under `plans/` for full reviews.
+
+---
+
+## From the FB2 Reader + Library epic (2026-06-05 — `plans/2026-06-05/fb2-reader-feature.md`)
+
+The reader shipped **FB2-only**, **schema v3 / backup v3**, with monotonic confirmed
+progress (dwell-floor + bookmark) committed on exit through the **unchanged**
+`updateCurrentPage` engine. These are the deliberate deferrals + forward seams.
+
+### TODO-F1 — Footnote / table / verse **popups & rich layout**  `[ ]`
+- **What:** tappable footnote popups, real table grids, and proper verse/poem
+  formatting (indent/stanza spacing) — beyond the current *legible degradation*.
+- **Why deferred:** CEO ruling 4 — for the MVP these constructs must **degrade
+  legibly, never drop content or leak raw XML**, but the interactive popup / grid
+  chrome is Phase-2.
+- **Already in place (do NOT remove):** the parser **retains** footnote markers +
+  the `<body name="notes">` note text (reachable), linearises `<table>` rows/cells,
+  and keeps `<poem>`/`<stanza>`/`<v>` line breaks — covered by TC-R2-PARSE-013/014
+  and the node widgets (TC-R6-NODE-006). The upgrade is presentation-only (a popup
+  route + a table widget); the parsed model already carries the data.
+
+### TODO-F2 — EPUB / PDF formats  `[ ]`
+- **What:** import + read EPUB (reflowable, like FB2) and PDF (fixed-layout).
+- **Why deferred:** out of scope this epic. EPUB is a near-clone of the FB2 pure-Dart
+  path (zip-of-XHTML → the same `Fb2Document`-shaped node/TOC/synthetic-page model);
+  **only PDF would justify a native/FFI raster path** (no reflow/theming/selectable
+  text) — weigh that separately.
+- **Seam:** `Books.format` already exists (`'fb2'` today). A new parser that targets
+  the existing `Fb2Document` node model + the unchanged `SyntheticPages`/`ReadingTracker`
+  /`updateCurrentPage` pipeline drops in as a new importer + a `format`-dispatched
+  parse runner — no engine/stats change.
+
+### TODO-F3 — On-device AC-PERF gate (the deferred ship-gate half)  `[~]`
+- **What:** run the device frame-budget gate — p95 build+raster frame **< 16 ms** on a
+  ≥2 MB / ≥10-image fixture, bounded memory — before a store release.
+- **Why interim:** the headless suite proves AC-PERF's **correctness + bounded-decode**
+  half (lazy `Image.memory` + `cacheWidth`, isolate parse); the **frame-timeline** half
+  needs a real engine + isolate (no emulator in CI).
+- **Already in place:** `integration_test/reader_test.dart` (TC-R9-INT-001) is authored
+  and analyzer-clean — it imports `fb2Large(6 MB)`, fling-scrolls, samples real
+  `FrameTiming`s, asserts p95 < 16 ms; TC-R9-INT-002 covers the `.fb2` intent import.
+- **To finish:** `fvm flutter test integration_test` on an Android emulator/device.
+
+### TODO-F4 — Reminder rethink now that progress is **auto**  `[ ]`
+- **What:** reconsider local reminders — the original "nudge me to log" need is weaker
+  now that reading **in the app auto-produces** the daily count (no manual logging to
+  forget). Maybe "nudge me to *read* N pages," or drop reminders entirely.
+- **Why deferred:** a product decision, not a code task; the reminder feature still
+  works unchanged. **Reminders are excluded from backup v3** (device-local — the
+  snapshot denylist drops `books.reminder_enabled`/`reminder_time`), so a restore on a
+  new device starts with reminders off (the user re-arms) — already the intended behaviour.
+- **Where:** `plans/` (a fresh product plan) + the existing `ReminderScheduler` seam.
+
+### TODO-F5 — Backend / sync via the **UUID + repository-decorator seam**  `[~]`
+- **What:** optional cloud backup / multi-device sync.
+- **Why deferred:** YAGNI for an offline-first single-user app (ADR-7) — **no sync infra
+  is built**, deliberately.
+- **Already in place (the cheap-now seams, do NOT remove):** **client-generated UUID**
+  identity on every row (backfilled on the v2→v3 migration via the id-generator seam
+  wired into `AppDatabase`'s constructor), and cubits depending only on **repository
+  interfaces** (grep-enforced, TC-R9-GREP-004). A backend lands as a **swappable
+  repository decorator** at DI — no presentation/engine change.
+
+### TODO-F6 — Startup orphan-sweep of `books/`  `[ ]`
+- **What:** on launch, delete any `<appDocs>/books/*.fb2` file with no surviving book
+  row (e.g. a crash between a row delete and a file delete, or a manual file drop).
+- **Why deferred:** no current leak path — import rolls back its copy on insert
+  failure (TC-R3-IMPORT-005), delete removes the file after the row (TC-R3-IMPORT-006),
+  and backup v3 swaps the whole `books/` dir atomically. This is **defence in depth**.
+- **Where:** a small reconcile in the bootstrap next to `BackupService.reconcile()`
+  (which already cleans the swap temp dirs) — diff the on-disk `filePath`s against the
+  `Books.file_path` set and unlink the orphans.
 
 ---
 
@@ -155,8 +227,27 @@ doesn't "correct" them. Full rationale in `CLAUDE.md` + `docs/architecture.md`.
   the headline is "pages today" only.
 - **The `categoryId` columns are intentional dead weight** (see TODO-H1) — keep them.
 - **Single-definition seams** are grep-enforced: one `max(0,…)` clamp
-  (`ProgressEngine`), one `isMet` (`HabitEngine`), one `HH:mm` validator
-  (`core/utils/hhmm.dart`), one `HabitType` mapping. Don't add second copies.
+  (`ProgressEngine`), one `recomputeBook` per-book walk (`ProgressEngine`, called by
+  backup v3 + the legacy service), one `isMet` (`HabitEngine`), one `HH:mm` validator
+  (`core/utils/hhmm.dart`), one `HabitType` mapping, one offset↔page mapping
+  (`SyntheticPages`). The clamp + recompute guards are `test/core/progress/ac_nf5_grep_test.dart`
+  (TC-R9-GREP-001/002). Don't add second copies.
+- **Reader progress is monotonic + auto, committed on exit.** Confirmed progress only
+  advances on a **contiguous scroll dwelled ≥ `kReadingDwellFloor` (~1.5 s)** — a
+  jump/peek moves the **bookmark** only, never confirmed (AC-R11/R12/R13). "Finished"
+  = furthest **confirmed char offset reaches `totalChars`** (the C3 tail rule — do NOT
+  infer it from floor/ceil coinciding). The reader is a **new caller** of the unchanged
+  `updateCurrentPage` engine, not new math.
+- **The parser + synthetic-page + reading-tracker cores are pure** (no Flutter/Drift) —
+  grep-enforced (TC-R9-GREP-005). FB2 parses **in an isolate** with a timeout → typed
+  error state; **images decode lazily** (`Image.memory` + `cacheWidth` cap) — never an
+  eager full-book decode (the real OOM risk).
+- **Backup v3 = a generic schema-driven snapshot + the `.fb2` files in a zip.** New
+  columns/tables flow through with no backup-code change; reminders are **denylisted**
+  (device-local); derived progress is **recomputed on import** (the file's derived
+  values are never trusted); a **newer** `schemaVersion` is rejected before any mutation;
+  the `books/` dir swap is the **atomic last step** with a startup reconcile. Don't
+  "curate" the snapshot or trust stored deltas.
 
 ---
 

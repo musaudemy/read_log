@@ -64,6 +64,66 @@ String titleInfo({
 }
 
 // ---------------------------------------------------------------------------
+// Named anchors / tunables surfaced for the sp-r9 golden flow + corpus tests.
+// ---------------------------------------------------------------------------
+
+/// The deterministic injected "today" the golden/device flows anchor on
+/// (test-specs §1.6 ANCHOR_TODAY) — Friday 2026-06-05, 09:00 local.
+final DateTime anchorToday = DateTime(2026, 6, 5, 9);
+
+/// The synthetic-page char unit (mirrors `SyntheticPages.pageSize`) — surfaced
+/// here so fixture builders can size a body to an exact number of pages without
+/// importing the engine (test-specs §1.6 PAGE_SIZE).
+const int fb2PageSize = 1500;
+
+// ---------------------------------------------------------------------------
+// Multi-page / multi-section reader fixture — sized to span N synthetic pages
+// with a nested TOC, so the sp-r9 golden flow can dwell-read, peek, jump and
+// finish a real book (the canonical builders above are deliberately tiny — one
+// synthetic page each — which is why the reader flow needs this one).
+// ---------------------------------------------------------------------------
+
+/// A valid FB2 book whose body spans at least [pages] synthetic pages
+/// (`pages * fb2PageSize` readable chars), laid out across [sections] nested
+/// sections so the TOC is non-trivial. Deterministic content (no randomness) so
+/// the parse → totalChars → synthetic-page mapping is byte-stable across runs
+/// (AC-R10). Title/author present (no prompt); has a cover binary.
+String fb2MultiPage({int pages = 12, int sections = 4}) {
+  final totalChars = pages * fb2PageSize;
+  final perSection = (totalChars / sections).ceil();
+  // A repeated sentence whose length is known, so we can pad to a target length.
+  const sentence = 'The lamp burned low as the night wore on and the words '
+      'kept coming, line after measured line, until the page was full. ';
+  final body = StringBuffer('<body>');
+  for (var s = 0; s < sections; s++) {
+    body.write('<section><title><p>Chapter ${s + 1}</p></title>');
+    final buf = StringBuffer();
+    while (buf.length < perSection) {
+      buf.write(sentence);
+    }
+    // Split into a few paragraphs for realistic node structure.
+    final text = buf.toString();
+    final third = (text.length / 3).ceil();
+    for (var i = 0; i < text.length; i += third) {
+      final end = (i + third) < text.length ? i + third : text.length;
+      body.write('<p>${text.substring(i, end)}</p>');
+    }
+    body.write('</section>');
+  }
+  body.write('</body>');
+  return fb2Envelope(
+    description: titleInfo(
+      bookTitle: 'The Long Night',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+    ),
+    body: body.toString(),
+    binaries: '<binary id="cover.png" content-type="image/png">'
+        '$tinyPngBase64</binary>',
+  );
+}
+
+// ---------------------------------------------------------------------------
 // War and Peace — multi-section, nested TOC, cover binary, emphasis/strong.
 // ---------------------------------------------------------------------------
 
@@ -373,3 +433,109 @@ Uint8List fb2UnknownEncodingNonUtf8Bytes() {
     ...ascii.encode(mid),
   ]);
 }
+
+// ---------------------------------------------------------------------------
+// LARGE / IMAGE-HEAVY device fixtures — GENERATED IN-TEST (not committed blobs).
+//
+// The sp-r9 corpus needs a >5 MB multi-section book and an image-heavy book for
+// the AC-PERF gate. Committing multi-MB binary blobs to the repo is wasteful and
+// slow to clone, so they are SYNTHESISED here at test time (deterministic, so
+// the parse is still byte-stable). The headless suite never parses these (they
+// would slow it down); they feed the device `integration_test/reader_test.dart`
+// and the parser-robustness corpus no-crash test.
+// ---------------------------------------------------------------------------
+
+/// A >`approxMb` MB multi-section FB2 with a nested TOC and a cover — the
+/// AC-PERF "large fixture" (test-specs §1.6 `fb2WarAndPeace ~5 MB`). Built by
+/// padding a body to the target byte size with deterministic prose so the parse
+/// → `totalChars` mapping is stable. Generated in-test (NOT committed).
+String fb2Large({int approxMb = 6, int sections = 24}) {
+  // Target readable chars ≈ approxMb * 1024 * 1024 (the XML wrapper adds a bit
+  // more on disk, so the file is comfortably over the MB target).
+  final targetChars = approxMb * 1024 * 1024;
+  final perSection = (targetChars / sections).ceil();
+  const sentence = 'The campaign wore on through the long grey months, and the '
+      'chronicle of it filled page after page with the names of towns and the '
+      'movements of men who would not live to read them. ';
+  final body = StringBuffer('<body>');
+  for (var s = 0; s < sections; s++) {
+    body.write('<section><title><p>Book ${s + 1}</p></title><p>');
+    final buf = StringBuffer();
+    while (buf.length < perSection) {
+      buf.write(sentence);
+    }
+    body
+      ..write(buf)
+      ..write('</p></section>');
+  }
+  body.write('</body>');
+  return fb2Envelope(
+    description: titleInfo(
+      bookTitle: 'War and Peace',
+      firstName: 'Leo',
+      lastName: 'Tolstoy',
+      sequenceName: 'Russian Classics',
+      sequenceNumber: '3',
+    ),
+    body: body.toString(),
+    binaries: '<binary id="cover.png" content-type="image/png">'
+        '$tinyPngBase64</binary>',
+  );
+}
+
+/// An image-heavy FB2 with [images] inline `<image>`/`<binary>` entries
+/// interleaved with substantial body text — the OOM / lazy-decode device
+/// fixture (test-specs §1.6 `fb2ImageHeavy`). Larger than [fb2ImageHeavy] (which
+/// is the unit-test variant) so the device perf gate exercises real lazy decode.
+/// Generated in-test (NOT committed).
+String fb2ImageHeavyLarge({int images = 40, int paraCharsPerImage = 1500}) {
+  const sentence =
+      'A plate is reproduced here, and beneath it the engraver has '
+      'left a long caption describing the scene in patient detail. ';
+  final bodyBuf = StringBuffer('<body><section><title><p>Gallery</p></title>');
+  final binBuf = StringBuffer();
+  for (var i = 0; i < images; i++) {
+    final buf = StringBuffer();
+    while (buf.length < paraCharsPerImage) {
+      buf.write(sentence);
+    }
+    bodyBuf
+      ..write('<p>$buf</p>')
+      ..write('<image l:href="#img$i.png"/>');
+    binBuf.write('<binary id="img$i.png" content-type="image/png">'
+        '$tinyPngBase64</binary>');
+  }
+  bodyBuf.write('</section></body>');
+  return fb2Envelope(
+    description:
+        titleInfo(bookTitle: 'The Illustrated Atlas', lastName: 'Cartographer'),
+    body: bodyBuf.toString(),
+    binaries: binBuf.toString(),
+  );
+}
+
+/// The full parser-robustness corpus (test-specs §2.2.2 TC-R2-PARSE-015 /
+/// sp-r9 fixtures list): a named map of ≥5 real-ish FB2 inputs spanning
+/// no-metadata, no-cover, multi-section/TOC, large, malformed, non-UTF-8,
+/// image-heavy, with-footnote — so a table-driven test can assert each either
+/// parses or throws `Fb2ParseException`, NEVER an uncaught/raw error.
+///
+/// Values are raw bytes (the non-UTF-8 entries cannot be UTF-8 strings). The
+/// large/image-heavy entries are the in-test generators above (kept modest here
+/// so the headless corpus test stays fast — the device gate uses the big ones).
+Map<String, Uint8List> fb2Corpus() => {
+      'no-metadata': Uint8List.fromList(utf8.encode(fb2NoMetadata())),
+      'no-cover (single section)':
+          Uint8List.fromList(utf8.encode(fb2Metamorphosis())),
+      'multi-section + TOC + cover':
+          Uint8List.fromList(utf8.encode(fb2WarAndPeace())),
+      'multi-page (sized)':
+          Uint8List.fromList(utf8.encode(fb2MultiPage(pages: 8))),
+      'malformed (truncated)': Uint8List.fromList(utf8.encode(fb2Malformed())),
+      'wrong root': Uint8List.fromList(utf8.encode(fb2WrongRoot())),
+      'non-UTF-8 (windows-1251)': fb2NonUtf8Bytes(),
+      'latin1': fb2Latin1Bytes(),
+      'image-heavy': Uint8List.fromList(utf8.encode(fb2ImageHeavy())),
+      'with-footnote': Uint8List.fromList(utf8.encode(fb2WithFootnote())),
+      'empty body': Uint8List.fromList(utf8.encode(fb2EmptyBody())),
+    };

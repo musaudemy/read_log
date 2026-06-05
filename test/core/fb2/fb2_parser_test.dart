@@ -305,6 +305,39 @@ void main() {
       }
     });
 
+    test(
+        'TC-R2-PARSE-015 (sp-r9 corpus): the consolidated `fb2Corpus()` helper '
+        '(no-metadata, no-cover, multi-section/TOC, multi-page, malformed, '
+        'wrong-root, non-UTF-8, latin1, image-heavy, footnote, empty) — every '
+        'entry parses OR throws Fb2ParseException, never an uncaught/raw error',
+        () {
+      // sp-r9 §2.9.3: the corpus now lives in the fixtures helper so the device
+      // / e2e flows + this guard share one source. Table-driven; bytes input so
+      // the non-UTF-8 entries are honest.
+      final corpus = fb2Corpus();
+      expect(
+        corpus.length,
+        greaterThanOrEqualTo(5),
+        reason: 'sp-r9 requires ≥5 real-ish corpus files',
+      );
+      for (final entry in corpus.entries) {
+        try {
+          final doc = Fb2Parser.parse(entry.value);
+          expect(doc, isA<Fb2Document>(), reason: '${entry.key} parsed');
+          // Content is never dropped to nothing for a well-formed body (AC-
+          // PARSE-ROBUST / AC-CONTENT-LEGIBLE): a parsed doc has a node count
+          // consistent with its totalChars (0 chars ⇒ may be empty).
+          if (doc.totalChars > 0) {
+            expect(doc.nodes, isNotEmpty, reason: '${entry.key}: content kept');
+          }
+        } on Fb2ParseException {
+          // Acceptable: a typed, user-safe failure (e.g. malformed / wrong-root).
+        } catch (e) {
+          fail('${entry.key} threw a non-typed error: ${e.runtimeType} — $e');
+        }
+      }
+    });
+
     test('determinism: same bytes → byte-identical document', () {
       final bytes = utf8.encode(fb2WarAndPeace());
       final a = Fb2Parser.parse(bytes);

@@ -5,6 +5,10 @@
 // drive a test-owned StreamController as that one stream and assert the split,
 // the live shelf transitions, the empty/error states, and that the per-shelf
 // `watchActiveBooks`/`watchFinishedBooks` repo methods are NOT used.
+//
+// ignore_for_file: require_trailing_commas — the bloc_test isA().having() matcher
+// chains conflict with this project's short-style `dart format` (it repacks them
+// without the trailing comma the lint wants); format owns this file's layout.
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -51,8 +55,8 @@ void main() {
 
   final notStarted = fb2(id: 1, title: 'Not started');
   final reading = fb2(id: 2, title: 'Reading', confirmedOffset: 4200);
-  final finished =
-      fb2(id: 3, title: 'Finished', confirmedOffset: 90000, finishedAt: createdAt);
+  final finished = fb2(
+      id: 3, title: 'Finished', confirmedOffset: 90000, finishedAt: createdAt);
 
   group('BookshelfCubit — 3 shelves from one stream', () {
     blocTest<BookshelfCubit, BookshelfState>(
@@ -66,9 +70,10 @@ void main() {
       },
       expect: () => [
         isA<BookshelfLoaded>()
-            .having((s) => s.notStarted, 'notStarted', [notStarted])
-            .having((s) => s.reading, 'reading', [reading])
-            .having((s) => s.finished, 'finished', [finished]),
+            .having((s) => s.notStarted, 'notStarted', [notStarted]).having(
+                (s) => s.reading,
+                'reading',
+                [reading]).having((s) => s.finished, 'finished', [finished]),
       ],
       verify: (_) {
         // The single-stream contract (C9): the cubit subscribes to
@@ -92,9 +97,8 @@ void main() {
         return BookshelfCubit(repo);
       },
       expect: () => [
-        isA<BookshelfLoaded>()
-            .having((s) => s.notStarted.map((b) => b.id), 'notStarted ids', [1])
-            .having((s) => s.reading, 'reading', isEmpty),
+        isA<BookshelfLoaded>().having((s) => s.notStarted.map((b) => b.id),
+            'notStarted ids', [1]).having((s) => s.reading, 'reading', isEmpty),
         isA<BookshelfLoaded>()
             .having((s) => s.notStarted, 'notStarted', isEmpty)
             .having((s) => s.reading.map((b) => b.id), 'reading ids', [1]),
@@ -113,9 +117,8 @@ void main() {
         return BookshelfCubit(repo);
       },
       expect: () => [
-        isA<BookshelfLoaded>()
-            .having((s) => s.reading.map((b) => b.id), 'reading ids', [2])
-            .having((s) => s.finished, 'finished', isEmpty),
+        isA<BookshelfLoaded>().having((s) => s.reading.map((b) => b.id),
+            'reading ids', [2]).having((s) => s.finished, 'finished', isEmpty),
         isA<BookshelfLoaded>()
             .having((s) => s.reading, 'reading', isEmpty)
             .having((s) => s.finished.map((b) => b.id), 'finished ids', [2]),

@@ -102,7 +102,8 @@ class ImportCubit extends Cubit<ImportState> {
     final pending = _pending;
     if (pending == null) return;
     emit(const ImportInProgress());
-    await _commit(pending, _metadataFrom(pending, title: title, author: author));
+    final resolved = _metadataFrom(pending, title: title, author: author);
+    await _commit(pending, resolved);
   }
 
   /// Resets to idle (e.g. the user dismissed the metadata sheet without saving).
