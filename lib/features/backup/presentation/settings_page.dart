@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -139,7 +138,7 @@ class _SettingsView extends StatelessWidget {
     context.read<BackupCubit>().reset();
   }
 
-  /// Picks a JSON backup, confirms the destructive replace, then imports it.
+  /// Picks a `.zip` backup, confirms the destructive replace, then imports it.
   ///
   /// The confirm dialog ([confirmDestructive]) guards the wipe-and-replace; a
   /// `false`/dismiss never imports. Reads happen on a `BuildContext`-free path
@@ -149,7 +148,7 @@ class _SettingsView extends StatelessWidget {
 
     final picked = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const ['json'],
+      allowedExtensions: const ['zip'],
       withData: true,
     );
     final path = picked?.files.single.path;
@@ -170,10 +169,9 @@ class _SettingsView extends StatelessWidget {
     if (!ok) return;
 
     // Prefer in-memory bytes (works on every platform); fall back to the path.
-    // Decode as UTF-8 so multi-byte titles/authors survive the round-trip.
-    final json =
-        bytes != null ? utf8.decode(bytes) : await File(path!).readAsString();
-    await cubit.importReplace(json);
+    // The backup is a binary `.zip`, so we pass raw bytes — never decode as text.
+    final zipBytes = bytes ?? await File(path!).readAsBytes();
+    await cubit.importFromBytes(zipBytes);
   }
 }
 

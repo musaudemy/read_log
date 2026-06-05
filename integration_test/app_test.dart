@@ -129,9 +129,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // ---- Step 7: backup round-trip (Export → Import "replace") ----------
+      // Backup v3: a `.zip` (schema-driven snapshot + FB2 files) round-trip.
       final service = getIt<BackupService>();
-      final json = await service.exportToJson();
-      await service.importReplace(json); // wipe + recompute inside one txn
+      final zip = await service.exportToBytes();
+      await service.importFromBytes(zip); // wipe + recompute + dir swap
       await tester.pumpAndSettle();
       expectHeadline(45);
 

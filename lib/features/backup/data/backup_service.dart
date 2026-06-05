@@ -5,314 +5,430 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../../../core/backup/backup_model.dart';
+import '../../../core/backup/backup_archive.dart';
+import '../../../core/backup/snapshot.dart';
 import '../../../core/database/app_database.dart';
-import '../../../core/database/daos/book_dao.dart';
-import '../../../core/database/daos/habit_dao.dart';
-import '../../../core/database/daos/reading_entry_dao.dart';
-import '../../../core/notifications/reminder_scheduler.dart';
 import '../../../core/progress/progress_engine.dart';
-import '../../habits/domain/habit.dart';
+import '../../../core/utils/failures.dart';
+import '../../books/data/book_file_store.dart';
 
-/// Full local backup & restore for ReadLog — the manual data-safety net for a
-/// no-backend app (SP-10 / AC-19), extended to **v2** (habits + per-book
-/// reminders — SP-H5 / ACH-10).
+/// Thrown when an imported backup's schema version is **newer** than this build
+/// can restore. The import is refused **before any DB/file mutation** (C1 /
+/// TC-R8-SVC-003), so an incompatible file can never corrupt existing data.
+class BackupVersionException implements Exception {
+  const BackupVersionException(this.foundVersion, this.supportedVersion);
+
+  /// The unsupported `schemaVersion` found in the backup manifest.
+  final int foundVersion;
+
+  /// The highest schema version this build can restore.
+  final int supportedVersion;
+
+  /// A short, user-facing explanation (the cubit shows this directly).
+  String get message => 'This backup was made by a newer app version '
+      '(schema v$foundVersion, this app restores up to v$supportedVersion). '
+      'It cannot be imported.';
+
+  @override
+  String toString() => 'BackupVersionException: $message';
+}
+
+/// Full local backup & restore for ReadLog — **backup v3** (ADR-8 / sp-r8): a
+/// **schema-driven full snapshot** zipped with the imported FB2 files. Replaces
+/// backup v2 (curated JSON envelope) outright — no back-compat, no real backups
+/// exist.
 ///
-/// Responsibilities:
-///  * [exportToJson] — serialize **all** books (with reminder + category fields)
-///    + entries + **habits** to a pretty JSON string (the v2 [BackupModel]
-///    envelope).
-///  * [exportToFile] / [shareBackup] — persist that JSON to a file and hand it to
-///    the OS share sheet (user-initiated; no network).
-///  * [importReplace] — validate the file's `schemaVersion` (accepts v1 + v2,
-///    rejects > v2), then inside ONE [AppDatabase.transaction] wipe all three
-///    tables and reinsert: books (with reminder/category) + entries
-///    (**recomputing** every `pagesRead` / `currentPage` / `finishedAt` from the
-///    raw `endPage` sequences via [ProgressEngine] — the file's derived values
-///    are never trusted, TC-BAK-SVC-001) + **habits inserted verbatim** (a habit
-///    carries no derived fields; its ✓/✗ grid + streak derive from the
-///    recomputed entries — TC-HBAK-SVC-002/006). The transaction makes replace
-///    all-or-nothing, so a mid-import failure leaves the existing data fully
-///    intact (TC-BAK-SVC-002 / TC-HBAK-SVC-005). **After** the transaction
-///    commits, [ReminderScheduler.rescheduleAll] re-arms the restored
-///    reminder-enabled books (TC-HBAK-SVC-004 / Eng F-9).
+/// ## Export
+/// [exportToBytes] builds a generic [DatabaseSnapshot] (every table/column minus
+/// the reminder denylist) + bundles each book's raw `.fb2` file, and returns a
+/// `.zip`. [shareBackup] writes it to a temp file and hands it to the OS share
+/// sheet. **Covers are NOT bundled** — they are re-extractable from the FB2 on
+/// open, so the zip stays lean (sp-r8).
 ///
-/// The round-trip is lossless: export → wipe → import yields identical books,
-/// per-day `pagesRead`, `currentPage`, `finishedAt`, streak — **and** every
-/// habit's derived grid + streak (TC-BAK-SVC-003 / TC-HBAK-SVC-002).
+/// ## Import (atomic, crash-safe — C1 / AC-BACKUP-CRASHSAFE)
+/// [importFromBytes] is a careful pipeline because file I/O is **not**
+/// transactional with the DB:
+///  1. **Validate** the manifest version: a **newer** schema is rejected with a
+///     [BackupVersionException] **before any mutation** (TC-R8-SVC-003); a
+///     malformed manifest throws before mutation too (TC-R8-SVC-009).
+///  2. **Extract** the zip's `books/*.fb2` into a sibling `books_import_tmp/`
+///     dir, **sanitizing each entry against zip-slip** (1E / 5D). A failure here
+///     leaves the prior `books/` + DB untouched (TC-R8-SVC-005).
+///  3. **DB restore in ONE transaction**: wipe every table, generic-insert all
+///     snapshot rows, then **recompute** the derived progress
+///     (`pagesRead`/`currentPage`/`finishedAt`) per book from the entry `endPage`
+///     sequence via [ProgressEngine.recomputeBook] — the file's derived values
+///     are never trusted (TC-R8-SVC-002). A failure rolls the whole txn back; the
+///     tmp dir is discarded; prior data intact (TC-R8-SVC-006). **Reminders are
+///     restored OFF** (the denylist drops them from the snapshot) and there is
+///     **no post-commit `rescheduleAll`** (5C) — the user re-arms them.
+///  4. **Last-step atomic `books/` dir swap** (TC-R8-SVC-008): only after the DB
+///     commits is the directory swapped (`books/`→`books_old/`, tmp→`books/`,
+///     delete old), guarded by a `.swap_pending` marker so a crash *between*
+///     commit and swap is detectable.
+///  5. **Startup [reconcile]** completes a swap interrupted by a crash (the
+///     crash window of step 4), so the DB (already pointing at the new library)
+///     and the files end up consistent (TC-R8-SVC-007).
 class BackupService {
   BackupService(
     this._db,
-    this._bookDao,
-    this._entryDao,
-    this._habitDao,
-    this._reminderScheduler, {
+    this._fileStore, {
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
   final AppDatabase _db;
-  final BookDao _bookDao;
-  final ReadingEntryDao _entryDao;
-  final HabitDao _habitDao;
 
-  /// The per-book notification seam (SP-H4). After a successful replace-import
-  /// the restored reminder-enabled books are re-armed via
-  /// [ReminderScheduler.rescheduleAll] — **post-commit** so a rolled-back import
-  /// never schedules (TC-HBAK-SVC-004/005). Idempotent by the stable per-book id.
-  final ReminderScheduler _reminderScheduler;
+  /// Owns the app-private `books/` dir — used to read book files for export and
+  /// as the swap target on import (its [BookFileStore.booksDir]).
+  final BookFileStore _fileStore;
 
   /// Injected clock so `exportedAt` (and the finish-instant fallback on import)
   /// are deterministic in tests. Production uses [DateTime.now].
   final DateTime Function() _clock;
 
-  /// The base filename used for an exported backup (a timestamp suffix is
+  /// The base filename used for an exported backup zip (a timestamp suffix is
   /// appended by [exportToFile]).
   static const String _fileStem = 'readlog-backup';
 
+  /// The sibling temp dir the import extracts into before the swap.
+  static const String _tmpDirName = 'books_import_tmp';
+
+  /// The sibling dir the old `books/` is moved aside to mid-swap.
+  static const String _oldDirName = 'books_old';
+
+  /// The marker written after the DB commit and removed after the swap finishes;
+  /// its presence at startup means a crash happened in the swap window.
+  static const String _swapMarkerName = '.swap_pending';
+
   // ---- Export ---------------------------------------------------------------
 
-  /// Serializes every book (with reminder + category fields), reading entry and
-  /// habit to a pretty-printed JSON string using the current
-  /// [kBackupSchemaVersion] (v2) envelope.
-  Future<String> exportToJson() async {
-    final books = await _bookDao.getAllBooks();
-    final entries = await _entryDao.getAllEntries();
-    final habits = await _habitDao.getAllHabits();
-
-    final model = BackupModel.export(
-      exportedAt: _clock(),
-      books: books.map(_bookToDto).toList(),
-      readingEntries: entries.map(_entryToDto).toList(),
-      habits: habits.map(_habitToDto).toList(),
+  /// Builds the backup zip bytes: the schema-driven snapshot manifest +
+  /// every book's raw `.fb2` file (keyed by its stored `filePath`). A book with
+  /// no backing file (a legacy/manual row, or a file deleted out-of-band) simply
+  /// contributes no file entry — its row still round-trips.
+  Future<List<int>> exportToBytes() async {
+    final snapshot = await DatabaseSnapshot.build(_db, exportedAt: _clock());
+    final bookFiles = <String, List<int>>{};
+    for (final row in snapshot.rowsFor('books')) {
+      // Snapshot keys are SQL column names (snake_case): `file_path`.
+      final filePath = row['file_path'];
+      if (filePath is! String || filePath.isEmpty) continue;
+      try {
+        bookFiles[filePath] = await _fileStore.readBytes(filePath);
+      } on BookFileMissingFailure {
+        // A row whose file is gone still exports its data; the file is skipped.
+        continue;
+      }
+    }
+    return BackupArchive.write(
+      manifestJson: snapshot.toPrettyJson(),
+      bookFiles: bookFiles,
     );
-    return model.toPrettyJson();
   }
 
-  /// Writes the export JSON to a uniquely-named file in the app's documents
+  /// Writes the export zip to a uniquely-named file in the app's documents
   /// directory and returns it. The filename carries a timestamp so repeated
   /// exports don't clobber each other.
   Future<File> exportToFile() async {
-    final json = await exportToJson();
+    final bytes = await exportToBytes();
     final dir = await getApplicationDocumentsDirectory();
     final stamp = _fileStamp(_clock());
-    final file = File(p.join(dir.path, '$_fileStem-$stamp.json'));
-    return file.writeAsString(json);
+    final file = File(p.join(dir.path, '$_fileStem-$stamp.zip'));
+    return file.writeAsBytes(bytes, flush: true);
   }
 
-  /// Exports to a file and opens the OS share sheet so the user can save it to
+  /// Exports to a `.zip` and opens the OS share sheet so the user can save it to
   /// Drive / Files / send it elsewhere. User-initiated; never network-automatic.
   Future<void> shareBackup() async {
     final file = await exportToFile();
     await SharePlus.instance.share(
       ShareParams(
-        files: [XFile(file.path, mimeType: 'application/json')],
+        files: [XFile(file.path, mimeType: 'application/zip')],
         subject: 'ReadLog backup',
       ),
     );
   }
 
-  // ---- Import (replace) -----------------------------------------------------
+  // ---- Import (atomic replace) ----------------------------------------------
 
-  /// Replaces all local data with the backup in [json].
+  /// Replaces ALL local data with the backup [zipBytes] (a confirmed destructive
+  /// action). See the class doc for the 5-step atomic pipeline.
   ///
-  /// Validation (`schemaVersion`, JSON shape) happens **before** any DB access,
-  /// so an incompatible/malformed file is rejected with no mutation
-  /// (TC-BAK-003/004). A **v1** file imports cleanly (no habits, reminders off —
-  /// TC-HBAK-SVC-003); only a version > v2 is refused. The wipe + reinsert then
-  /// run inside ONE transaction so a failure rolls everything back
-  /// (TC-BAK-SVC-002 / TC-HBAK-SVC-005).
-  ///
-  /// For each book the entries are processed in **date order**, recomputing
-  /// `pagesRead = ProgressEngine.pagesReadForDay(baseline, endPage)` (baseline =
-  /// `startPage`, then the prior entry's `endPage`) and deriving
-  /// `currentPage = max(startPage, lastEndPage)` and `finishedAt` — the file's
-  /// stored derived values are ignored (TC-BAK-SVC-001). The book's reminder +
-  /// category fields are restored verbatim. **Habits** are inserted verbatim too
-  /// (no derived fields on the row; the ✓/✗ grid + streak derive from the
-  /// recomputed entries — TC-HBAK-SVC-002/006).
-  ///
-  /// **After** the transaction commits, [ReminderScheduler.rescheduleAll] re-arms
-  /// the restored reminder-enabled books (post-commit so a rolled-back import
-  /// schedules nothing — TC-HBAK-SVC-004/005); a scheduler failure there is
-  /// swallowed so the (already-committed) restore still succeeds.
-  ///
-  /// Throws [BackupVersionException] for an unsupported version and
-  /// [FormatException] for malformed JSON; the cubit maps both to a friendly
-  /// [BackupFailure].
-  Future<void> importReplace(String json) async {
-    // Parse + version-check OUTSIDE the transaction: a bad file must not even
-    // open a write transaction, let alone mutate (TC-BAK-003/004).
-    final model = BackupModel.fromJsonString(json);
-
-    // Group entries by book so each book's sequence can be recomputed in
-    // isolation. Entries whose bookId is absent from `books` are dropped (an
-    // orphan can't exist under the FK anyway).
-    final entriesByBook = <int, List<BackupReadingEntry>>{};
-    for (final entry in model.readingEntries) {
-      (entriesByBook[entry.bookId] ??= []).add(entry);
+  /// Throws [BackupVersionException] for a newer-than-supported backup,
+  /// [BackupFailure] for a corrupt/unsafe zip, and [FormatException] for a
+  /// malformed manifest — all **before** any mutation; the cubit maps each to a
+  /// friendly message.
+  Future<void> importFromBytes(List<int> zipBytes) async {
+    // (1) Decode + validate BEFORE any mutation.
+    final archive = BackupArchive.decode(zipBytes);
+    final manifestJson = BackupArchive.readManifest(archive);
+    final snapshot = DatabaseSnapshot.fromJsonString(manifestJson);
+    if (snapshot.schemaVersion > _db.schemaVersion) {
+      throw BackupVersionException(snapshot.schemaVersion, _db.schemaVersion);
     }
 
-    final fallbackFinish = model.exportedAt;
+    final booksDir = _fileStore.booksDir;
+    final parent = booksDir.parent;
+    final tmpDir = Directory(p.join(parent.path, _tmpDirName));
+    final oldDir = Directory(p.join(parent.path, _oldDirName));
+    final marker = File(p.join(parent.path, _swapMarkerName));
+
+    // Clean any leftovers from a previously-aborted attempt so this run starts
+    // from a known state (a prior crash is fully reconciled by `reconcile`, which
+    // the bootstrap runs before any import; this is belt-and-braces).
+    if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+    if (await oldDir.exists()) await oldDir.delete(recursive: true);
+
+    try {
+      // (2) Extract the FB2 files to the sibling tmp dir (zip-slip sanitized). A
+      //     failure here throws before any DB write — prior books/ + DB intact.
+      await BackupArchive.extractBooksTo(archive, tmpDir);
+
+      // (3) DB restore in ONE transaction (recompute derived progress). On any
+      //     failure the txn rolls back; we discard tmp in the catch below.
+      await _restoreDatabase(snapshot);
+    } catch (error) {
+      // Pre-swap failure: discard the staged files; DB is either untouched (step
+      // 2) or rolled back (step 3). Prior library fully intact.
+      if (await tmpDir.exists()) {
+        await tmpDir.delete(recursive: true);
+      }
+      rethrow;
+    }
+
+    // (4) DB is committed. Do the LAST-STEP atomic dir swap, marked so a crash
+    //     in this window is detectable + reconcilable at next startup.
+    await marker.writeAsString(_tmpDirName, flush: true);
+    await _swapInStagedBooks(
+      booksDir: booksDir,
+      tmpDir: tmpDir,
+      oldDir: oldDir,
+      marker: marker,
+    );
+  }
+
+  /// Performs the directory swap: move the live `books/` aside to `books_old/`,
+  /// move the freshly-extracted `tmpDir` into place as `books/`, delete the old
+  /// dir, then clear the [marker]. Each rename is atomic on the same volume;
+  /// [reconcile] re-runs this if a crash interrupts it.
+  Future<void> _swapInStagedBooks({
+    required Directory booksDir,
+    required Directory tmpDir,
+    required Directory oldDir,
+    required File marker,
+  }) async {
+    if (await oldDir.exists()) await oldDir.delete(recursive: true);
+    if (await booksDir.exists()) {
+      await booksDir.rename(oldDir.path);
+    }
+    // tmpDir must exist here (we just extracted into it / it survived a crash).
+    if (await tmpDir.exists()) {
+      await tmpDir.rename(booksDir.path);
+    } else {
+      // No staged dir at all (e.g. a backup with zero book files): the new
+      // library has no files. Ensure books/ exists empty.
+      await booksDir.create(recursive: true);
+    }
+    if (await oldDir.exists()) await oldDir.delete(recursive: true);
+    if (await marker.exists()) await marker.delete();
+  }
+
+  /// Wipes every table and generic-inserts the snapshot rows inside ONE
+  /// transaction, then recomputes each book's derived progress
+  /// (`pagesRead`/`currentPage`/`finishedAt`) from the raw entry `endPage`
+  /// sequence (the file's derived values are not trusted — C6 / TC-R8-SVC-002).
+  ///
+  /// Reminders are restored **off**: the snapshot omits the reminder columns
+  /// (denylist), so the generic insert leaves them at their column defaults
+  /// (disabled / null) and there is **no** post-commit `rescheduleAll` (5C).
+  Future<void> _restoreDatabase(DatabaseSnapshot snapshot) async {
+    final fallbackFinish = _clock();
 
     await _db.transaction(() async {
-      // Wipe entries first, then books (entries also cascade with books, but
-      // explicit is clearer and order-independent here), then habits — all
-      // three tables replaced atomically (TC-HBAK-SVC-005).
-      await _entryDao.deleteAllEntries();
-      await _bookDao.deleteAllBooks();
-      await _habitDao.deleteAllHabits();
+      // Wipe in child→parent order so FK constraints never trip mid-wipe.
+      await _wipeAllTables();
 
-      for (final book in model.books) {
-        final entries = entriesByBook[book.id] ?? const [];
-        // Process this book's entries in civil-date order so each delta's
-        // baseline is the previous day's endPage.
-        final ordered = [...entries]..sort((a, b) => a.date.compareTo(b.date));
-
-        var baseline = book.startPage;
-        var lastEndPage = book.startPage;
-
-        // Reinsert the book first so the entries' FK resolves. currentPage /
-        // finishedAt are placeholders here; corrected after the walk via the
-        // recomputed lastEndPage. (Insert-then-update keeps the FK satisfied
-        // without needing deferred constraints.) The reminder + category fields
-        // are non-derived ⇒ restored verbatim here (the later updateById only
-        // touches currentPage/finishedAt, so these survive). reminderTime is
-        // already null when disabled (the DTO normalizes it).
-        await _bookDao.insertBookWithId(
-          BooksCompanion(
-            id: Value(book.id),
-            title: Value(book.title),
-            author: Value(book.author),
-            totalPages: Value(book.totalPages),
-            startPage: Value(book.startPage),
-            currentPage: Value(book.startPage),
-            createdAt: Value(book.createdAt),
-            finishedAt: const Value(null),
-            reminderEnabled: Value(book.reminderEnabled),
-            reminderTime: Value(book.reminderTime),
-            categoryId: Value(book.categoryId),
-          ),
-        );
-
-        for (final entry in ordered) {
-          // RECOMPUTE the delta from raw endPage — never trust entry.pagesRead.
-          final pagesRead = ProgressEngine.pagesReadForDay(
-            baseline: baseline,
-            endPage: entry.endPage,
-          );
-          await _entryDao.insertEntry(
-            ReadingEntriesCompanion(
-              id: Value(entry.id),
-              bookId: Value(book.id),
-              date: Value(entry.date),
-              endPage: Value(entry.endPage),
-              pagesRead: Value(pagesRead),
-              updatedAt: Value(entry.updatedAt),
-            ),
-          );
-          baseline = entry.endPage;
-          lastEndPage = entry.endPage;
+      // Generic-insert every table the snapshot carries (and this build knows),
+      // in parent→child order (the snapshot preserves allTables order).
+      for (final table in _db.allTables) {
+        final name = table.actualTableName;
+        final rows = snapshot.rowsFor(name);
+        if (rows.isEmpty) continue;
+        // Map the (denylisted-aware) snapshot columns to this table's columns.
+        final columnsByName = {for (final c in table.$columns) c.$name: c};
+        for (final row in rows) {
+          await _insertRow(table, columnsByName, row);
         }
-
-        // Derive the book invariants from the recomputed sequence (not the
-        // file): currentPage = max(startPage, latest endPage); finishedAt set
-        // iff finished, preserving the imported instant when present.
-        final currentPage =
-            lastEndPage > book.startPage ? lastEndPage : book.startPage;
-        final finished =
-            ProgressEngine.isFinished(currentPage, book.totalPages);
-        final finishedAt =
-            finished ? (book.finishedAt ?? fallbackFinish) : null;
-
-        await _bookDao.updateById(
-          book.id,
-          BooksCompanion(
-            currentPage: Value(currentPage),
-            finishedAt: Value(finishedAt),
-          ),
-        );
       }
 
-      // Habits carry NO derived fields — insert each verbatim (unlike books'
-      // pagesRead/currentPage recompute). The daily ✓/✗ grid + streak derive
-      // from the now-restored ReadingEntries, so nothing to recompute on the
-      // row itself (TC-HBAK-SVC-002/006).
-      for (final habit in model.habits) {
-        await _habitDao.insertHabit(
-          HabitsCompanion(
-            id: Value(habit.id),
-            name: Value(habit.name),
-            type: Value(habit.type.toStorage()),
-            targetPages: Value(habit.targetPages),
-            createdAt: Value(habit.createdAt),
-            archivedAt: Value(habit.archivedAt),
-            sortOrder: Value(habit.sortOrder),
-            categoryId: Value(habit.categoryId),
-          ),
-        );
-      }
+      // Recompute each book's derived progress from its restored entries.
+      await _recomputeDerivedProgress(snapshot, fallbackFinish);
     });
+  }
 
-    // POST-COMMIT only (Eng F-9 / TC-HBAK-SVC-004): re-arm reminders for the
-    // restored enabled books. Running this after the transaction commits means a
-    // rolled-back import (TC-HBAK-SVC-005) never schedules. rescheduleAll is
-    // idempotent by the stable per-book id and itself skips disabled/blank-time
-    // books, so passing every restored book is safe. A scheduler failure must
-    // not undo the (already-committed) restore — swallow it (the feature simply
-    // degrades; reminders re-arm again on next app start, ACH-08/16).
-    try {
-      await _reminderScheduler.rescheduleAll([
-        for (final book in model.books)
-          ReminderBook(
-            id: book.id,
-            title: book.title,
-            reminderEnabled: book.reminderEnabled,
-            reminderTime: book.reminderTime,
-          ),
-      ]);
-    } catch (_) {
-      // Intentionally ignored — restore already succeeded; reminders degrade.
+  /// Deletes all rows from every table in **child→parent** order (reverse of the
+  /// FK-safe insert order) so a delete never violates a foreign key.
+  Future<void> _wipeAllTables() async {
+    for (final table in _db.allTables.toList().reversed) {
+      await _db.customStatement('DELETE FROM "${table.actualTableName}"');
     }
   }
 
-  // ---- Mapping --------------------------------------------------------------
+  /// Inserts one snapshot [row] into [tableName] via a typed INSERT built from
+  /// the row's columns (skipping any snapshot key that is not a live column of
+  /// this build — a forward field this build doesn't have). Reminder columns are
+  /// absent from the snapshot, so they are never set here (restored off).
+  Future<void> _insertRow(
+    TableInfo<Table, Object?> table,
+    Map<String, GeneratedColumn<Object>> columnsByName,
+    Map<String, Object?> row,
+  ) async {
+    final cols = <String>[];
+    final placeholders = <String>[];
+    final variables = <Variable<Object>>[];
+    row.forEach((key, value) {
+      final column = columnsByName[key];
+      if (column == null) return; // forward/unknown column — skip safely.
+      cols.add('"$key"');
+      placeholders.add('?');
+      variables.add(DatabaseSnapshot.variableFor(column, value));
+    });
+    if (cols.isEmpty) return;
+    await _db.customInsert(
+      'INSERT INTO "${table.actualTableName}" (${cols.join(', ')}) '
+      'VALUES (${placeholders.join(', ')})',
+      variables: variables,
+      updates: {table},
+    );
+  }
 
-  BackupBook _bookToDto(BookRow row) => BackupBook(
-        id: row.id,
-        title: row.title,
-        author: row.author,
-        totalPages: row.totalPages,
-        startPage: row.startPage,
-        currentPage: row.currentPage,
-        createdAt: row.createdAt,
-        finishedAt: row.finishedAt,
-        reminderEnabled: row.reminderEnabled,
-        reminderTime: row.reminderTime,
-        categoryId: row.categoryId,
+  /// Recomputes `pagesRead`/`currentPage`/`finishedAt` per book from the
+  /// snapshot's raw entry `endPage` sequence (via [ProgressEngine.recomputeBook])
+  /// and writes the corrected values back — overwriting whatever derived values
+  /// the file carried (TC-R8-SVC-002). Runs inside the restore transaction.
+  Future<void> _recomputeDerivedProgress(
+    DatabaseSnapshot snapshot,
+    DateTime fallbackFinish,
+  ) async {
+    final books = snapshot.rowsFor('books');
+    final entries = snapshot.rowsFor('reading_entries');
+
+    // The snapshot keys are the SQL column names (snake_case) — the generic dump
+    // uses each column's $name.
+    final entriesByBook = <int, List<Map<String, Object?>>>{};
+    for (final entry in entries) {
+      final bookId = _asInt(entry['book_id']);
+      if (bookId == null) continue;
+      (entriesByBook[bookId] ??= []).add(entry);
+    }
+
+    for (final book in books) {
+      final bookId = _asInt(book['id']);
+      if (bookId == null) continue;
+      final startPage = _asInt(book['start_page']) ?? 0;
+      final totalPages = _asInt(book['total_pages']) ?? 0;
+      final storedFinishedAt = book['finished_at'];
+
+      final ordered = [...(entriesByBook[bookId] ?? const [])]
+        ..sort((a, b) => _asString(a['date']).compareTo(_asString(b['date'])));
+      final orderedEndPages =
+          ordered.map((e) => _asInt(e['end_page']) ?? 0).toList();
+
+      final result = ProgressEngine.recomputeBook(
+        startPage: startPage,
+        totalPages: totalPages,
+        orderedEndPages: orderedEndPages,
       );
 
-  BackupReadingEntry _entryToDto(ReadingEntryRow row) => BackupReadingEntry(
-        id: row.id,
-        bookId: row.bookId,
-        date: row.date,
-        endPage: row.endPage,
-        pagesRead: row.pagesRead,
-        updatedAt: row.updatedAt,
-      );
+      // Write each entry's recomputed pagesRead (positionally aligned).
+      for (var i = 0; i < ordered.length; i++) {
+        final entryId = _asInt(ordered[i]['id']);
+        if (entryId == null) continue;
+        await _db.customUpdate(
+          'UPDATE "reading_entries" SET "pages_read" = ? WHERE "id" = ?',
+          variables: [
+            Variable<int>(result.perEntryPagesRead[i]),
+            Variable<int>(entryId),
+          ],
+          updates: {_db.readingEntries},
+        );
+      }
 
-  /// Maps a stored [HabitRow] to its [BackupHabit] DTO, decoding `type` through
-  /// the single [HabitType.fromStorage] mapping (Eng Q-4) so the export and the
-  /// reader share one source of truth.
-  BackupHabit _habitToDto(HabitRow row) => BackupHabit(
-        id: row.id,
-        name: row.name,
-        type: HabitType.fromStorage(row.type),
-        targetPages: row.targetPages,
-        createdAt: row.createdAt,
-        archivedAt: row.archivedAt,
-        sortOrder: row.sortOrder,
-        categoryId: row.categoryId,
+      // Derive currentPage + finishedAt (preserve a stored finish instant when
+      // still finished; clear it otherwise). The stored instant in the snapshot
+      // is either an ISO string (DateTime column) or already-absent.
+      DateTime? finishedAt;
+      if (result.finished) {
+        finishedAt = storedFinishedAt is String
+            ? (DateTime.tryParse(storedFinishedAt) ?? fallbackFinish)
+            : fallbackFinish;
+      }
+      await _db.customUpdate(
+        'UPDATE "books" SET "current_page" = ?, "finished_at" = ? '
+        'WHERE "id" = ?',
+        variables: [
+          Variable<int>(result.currentPage),
+          Variable<DateTime>(finishedAt),
+          Variable<int>(bookId),
+        ],
+        updates: {_db.books},
       );
+    }
+  }
+
+  // ---- Startup reconcile (crash window) -------------------------------------
+
+  /// Completes a `books/` swap that a crash interrupted (the window between the
+  /// DB commit and the dir swap finishing — TC-R8-SVC-007). Safe to call on every
+  /// startup; a no-op when no swap was pending.
+  ///
+  /// Detection is purely filesystem-based (the `.swap_pending` marker + the
+  /// presence of the sibling temp dirs), so it survives a hard crash:
+  ///  * **Marker present** ⇒ the DB committed but the swap didn't finish; finish
+  ///    it (move any surviving `books_import_tmp/` into `books/`, drop
+  ///    `books_old/`). The DB already points at the restored library, so
+  ///    swapping the staged files in makes them consistent.
+  ///  * **No marker, but a stale `books_import_tmp/` exists** ⇒ a *pre-commit*
+  ///    crash (step 2/3) left staged files the DB never adopted; discard them
+  ///    (the live `books/` is the source of truth).
+  Future<void> reconcile() async {
+    final booksDir = _fileStore.booksDir;
+    final parent = booksDir.parent;
+    final tmpDir = Directory(p.join(parent.path, _tmpDirName));
+    final oldDir = Directory(p.join(parent.path, _oldDirName));
+    final marker = File(p.join(parent.path, _swapMarkerName));
+
+    if (await marker.exists()) {
+      // Post-commit crash: finish the swap deterministically.
+      await _swapInStagedBooks(
+        booksDir: booksDir,
+        tmpDir: tmpDir,
+        oldDir: oldDir,
+        marker: marker,
+      );
+      return;
+    }
+
+    // No commit happened: clean any pre-commit leftovers.
+    if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+    if (await oldDir.exists()) {
+      // A `books_old/` with NO marker means the rename-aside finished but the
+      // marker was already cleared / the new books/ is in place — `books/` is
+      // authoritative; drop the orphaned old dir.
+      await oldDir.delete(recursive: true);
+    }
+  }
+
+  // ---- Helpers --------------------------------------------------------------
+
+  static int? _asInt(Object? v) {
+    if (v == null) return null;
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    return null;
+  }
+
+  static String _asString(Object? v) => v is String ? v : '';
 
   /// A filesystem-safe `yyyyMMdd-HHmmss` stamp for the export filename.
   static String _fileStamp(DateTime t) {

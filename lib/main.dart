@@ -9,6 +9,7 @@ import 'core/database/database_open_exception.dart';
 import 'core/di/locator.dart';
 import 'core/notifications/reminder_scheduler.dart';
 import 'core/theme/theme.dart';
+import 'features/backup/data/backup_service.dart';
 import 'features/books/domain/book_repository.dart';
 
 Future<void> main() async {
@@ -41,6 +42,17 @@ Future<void> _bootstrap() async {
   } on DatabaseOpenException catch (error) {
     runApp(_RecoveryApp(message: error.message));
     return;
+  }
+
+  // Backup v3 crash-window reconcile (sp-r8 / C1): if a prior backup import
+  // crashed *between* the DB commit and the `books/` dir swap, finish that swap
+  // now so the (already-restored) DB and the files end up consistent. Isolated
+  // in its own try/catch — a reconcile hiccup is best-effort and must NEVER
+  // reach the DB-recovery path (mirrors the reminder isolation, Eng A-6).
+  try {
+    await getIt<BackupService>().reconcile();
+  } catch (_) {
+    // Best-effort: a failed reconcile leaves the next startup to retry it.
   }
 
   final scheduler = getIt<ReminderScheduler>();

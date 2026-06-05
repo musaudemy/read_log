@@ -323,8 +323,9 @@ void main() {
       expect(before['currentStreak'], 1);
 
       // Export via the real BackupService (the persistence logic the Settings
-      // export button forwards to) before tearing the cubits down.
-      final exportedJson = await getIt<BackupService>().exportToJson();
+      // export button forwards to) before tearing the cubits down — backup v3
+      // returns the `.zip` bytes.
+      final exportedZip = await getIt<BackupService>().exportToBytes();
 
       await habitsCubit.close();
       await detailCubit.close();
@@ -343,7 +344,7 @@ void main() {
         await getIt.reset();
         final diskDb1 = await AppDatabase.openFile(dbFile);
         wireApp(diskDb1);
-        await getIt<BackupService>().importReplace(exportedJson);
+        await getIt<BackupService>().importFromBytes(exportedZip);
         final persistedHabit =
             (await getIt<HabitRepository>().watchActiveHabits().first).single;
         final persistedBefore =

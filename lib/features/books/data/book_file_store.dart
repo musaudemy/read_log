@@ -43,6 +43,13 @@ class BookFileStore {
   /// The file extension every stored book carries (FB2-only — AC-R6).
   static const String _ext = '.fb2';
 
+  /// The app-private `books/` directory itself — exposed so the backup v3 import
+  /// can perform its **last-step atomic directory swap** (rename old → `books_old/`,
+  /// the freshly-extracted tmp dir → `books/`, delete old) and the startup
+  /// reconcile can inspect/clean the swap's sibling temp dirs (sp-r8 / C1). The
+  /// store keeps owning resolve/read/store; the swap lives in the backup service.
+  Directory get booksDir => _booksDir;
+
   /// Resolves the production store: `<appDocumentsDirectory>/books/`.
   ///
   /// Not called in unit tests (it needs `path_provider`'s platform channel) —

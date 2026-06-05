@@ -5,7 +5,6 @@
 // touching data. The file picker is faked by swapping FilePickerPlatform.instance
 // (no real channel); the BackupService is MOCKED (registerMockDi) so no real
 // Drift runs inside testWidgets (which would hang under FakeAsync).
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -55,13 +54,14 @@ void main() {
   late _FakeFilePicker fakePicker;
   late FilePickerPlatform originalPicker;
 
-  const fileJson = '{"schemaVersion":1,"books":[]}';
+  // The backup is now a binary `.zip`; the picker hands the raw bytes through.
+  final zipBytes = Uint8List.fromList(const [0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
 
-  FilePickerResult fileWith(String json) => FilePickerResult([
+  FilePickerResult fileWith(Uint8List bytes) => FilePickerResult([
         PlatformFile(
-          name: 'readlog-backup.json',
-          size: json.length,
-          bytes: Uint8List.fromList(utf8.encode(json)),
+          name: 'readlog-backup.zip',
+          size: bytes.length,
+          bytes: bytes,
         ),
       ]);
 
@@ -70,7 +70,7 @@ void main() {
   setUp(() {
     di = registerMockDi();
     originalPicker = FilePickerPlatform.instance;
-    fakePicker = _FakeFilePicker(fileWith(fileJson));
+    fakePicker = _FakeFilePicker(fileWith(zipBytes));
     FilePickerPlatform.instance = fakePicker;
   });
 
@@ -120,7 +120,7 @@ void main() {
     expect(find.widgetWithText(FilledButton, 'Replace'), findsOneWidget);
     expect(find.widgetWithText(TextButton, 'Cancel'), findsOneWidget);
     // Nothing imported yet — only the dialog is up.
-    verifyNever(() => di.backupService.importReplace(any()));
+    verifyNever(() => di.backupService.importFromBytes(any()));
   });
 
   testWidgets('Cancelling the confirm dialog does NOT import', (tester) async {
@@ -131,11 +131,11 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await tester.pumpAndSettle();
 
-    verifyNever(() => di.backupService.importReplace(any()));
+    verifyNever(() => di.backupService.importFromBytes(any()));
     expect(find.byType(SnackBar), findsNothing);
   });
 
-  testWidgets('Confirming import calls importReplace with the file + success',
+  testWidgets('Confirming import calls importFromBytes with the zip + success',
       (tester) async {
     await pumpSettings(tester);
 
@@ -144,15 +144,15 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Replace'));
     await tester.pumpAndSettle();
 
-    // The picked file's JSON is handed to the service…
-    verify(() => di.backupService.importReplace(fileJson)).called(1);
+    // The picked file's raw zip bytes are handed to the service…
+    verify(() => di.backupService.importFromBytes(zipBytes)).called(1);
     // …and the success message is shown.
     expect(find.text('Your data was restored.'), findsOneWidget);
   });
 
   testWidgets('A failed import surfaces a friendly error snackbar',
       (tester) async {
-    when(() => di.backupService.importReplace(any()))
+    when(() => di.backupService.importFromBytes(any()))
         .thenThrow(const FormatException('bad'));
     await pumpSettings(tester);
 
@@ -176,6 +176,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Replace all data?'), findsNothing);
-    verifyNever(() => di.backupService.importReplace(any()));
+    verifyNever(() => di.backupService.importFromBytes(any()));
   });
 }

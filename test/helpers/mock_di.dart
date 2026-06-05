@@ -301,9 +301,9 @@ MockDi registerMockDi({
   // testWidgets and hang the runner; the mock completes synchronously. Settings
   // specs override these stubs to drive success/error and verify calls.
   final backupService = MockBackupService();
-  when(backupService.exportToJson).thenAnswer((_) async => '{}');
+  when(backupService.exportToBytes).thenAnswer((_) async => const <int>[]);
   when(backupService.shareBackup).thenAnswer((_) async {});
-  when(() => backupService.importReplace(any())).thenAnswer((_) async {});
+  when(() => backupService.importFromBytes(any())).thenAnswer((_) async {});
   getIt
     ..registerLazySingleton<BackupService>(() => backupService)
     ..registerFactory<BackupCubit>(() => BackupCubit(getIt<BackupService>()));

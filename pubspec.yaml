@@ -80,6 +80,13 @@ dependencies:
   flutter_local_notifications: ^20.1.0
   timezone: ^0.10.1
   flutter_timezone: ^5.1.0
+  # archive — pure-Dart zip read/write for the backup v3 envelope (sp-r8 /
+  # ADR-8): a `.zip` bundling `backup.json` (the schema-driven snapshot) + the
+  # imported `books/*.fb2` files. The ONLY genuinely-new dependency this epic
+  # adds; `pub add archive` resolved it (+ its pure leaf `posix`) WITHOUT
+  # perturbing the analyzer-7 / test / drift pins (Eng Review gate). Revisit only
+  # alongside the drift/analyzer line.
+  archive: ^4.0.9
 
 dev_dependencies:
   flutter_test:

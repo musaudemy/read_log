@@ -110,7 +110,8 @@ BookFileStore _tempBookFileStore(IdGenerator newId) => BookFileStore(
 /// A `systemTemp`-rooted [CoverStore] for tests that inject an in-memory DB but
 /// no explicit cover store — keeps the DI graph buildable without `path_provider`.
 CoverStore _tempCoverStore() => CoverStore(
-      coversDir: Directory(p.join(Directory.systemTemp.path, 'read_log_covers')),
+      coversDir:
+          Directory(p.join(Directory.systemTemp.path, 'read_log_covers')),
     );
 
 /// Registers the [db] and everything that composes it as singletons.
@@ -209,10 +210,7 @@ void registerDatabaseDependencies(
     ..registerLazySingleton<BackupService>(
       () => BackupService(
         getIt<AppDatabase>(),
-        getIt<BookDao>(),
-        getIt<ReadingEntryDao>(),
-        getIt<HabitDao>(),
-        getIt<ReminderScheduler>(),
+        getIt<BookFileStore>(),
         clock: nowFn,
       ),
     )

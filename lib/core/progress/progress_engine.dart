@@ -35,6 +35,50 @@ abstract final class ProgressEngine {
   static int dailyTotal(Iterable<int> perBookPagesRead) =>
       perBookPagesRead.fold(0, (sum, pages) => sum + pages);
 
+  /// Recomputes a single book's derived progress from the raw, **date-ordered**
+  /// `endPage` sequence ([orderedEndPages]) — the ONE per-book recompute walk
+  /// (C6 / L9 / AC-NF5). Lifted out of the old `backup_service.dart` inline walk
+  /// so the v3 backup import (and any future caller) shares one math home; it
+  /// reuses [pagesReadForDay] (the single day-delta clamp) and [isFinished] so
+  /// there is no second copy of either rule.
+  ///
+  /// For each entry the day-delta is `pagesReadForDay(baseline, endPage)` where
+  /// the baseline starts at [startPage] and then advances to each prior entry's
+  /// `endPage` — so the start position is never counted (AC-06) and a downward
+  /// correction yields `0` rather than a negative (AC-13 / TC-R7-RECMP-002/003).
+  /// The returned [RecomputedBook] carries:
+  ///  * [RecomputedBook.perEntryPagesRead] — the recomputed delta per entry, in
+  ///    the same order as [orderedEndPages] (positionally aligned for the caller
+  ///    to write back onto each row);
+  ///  * [RecomputedBook.currentPage] — `max(startPage, lastEndPage)` (the
+  ///    `currentPage` invariant; the book starts at [startPage] when there are no
+  ///    entries);
+  ///  * [RecomputedBook.finished] — whether the recomputed `currentPage` reaches
+  ///    `totalPages` ([isFinished]; the at-tail rule — C3 / TC-R7-RECMP-004).
+  ///
+  /// The caller never trusts a file's stored `pagesRead`/`currentPage`/
+  /// `finishedAt`; it derives them all from this (TC-R8-SVC-002).
+  static RecomputedBook recomputeBook({
+    required int startPage,
+    required int totalPages,
+    required List<int> orderedEndPages,
+  }) {
+    final perEntry = <int>[];
+    var baseline = startPage;
+    var lastEndPage = startPage;
+    for (final endPage in orderedEndPages) {
+      perEntry.add(pagesReadForDay(baseline: baseline, endPage: endPage));
+      baseline = endPage;
+      lastEndPage = endPage;
+    }
+    final currentPage = lastEndPage > startPage ? lastEndPage : startPage;
+    return RecomputedBook(
+      perEntryPagesRead: perEntry,
+      currentPage: currentPage,
+      finished: isFinished(currentPage, totalPages),
+    );
+  }
+
   /// Reading progress as a fraction in `[0.0, 1.0]` (drives `ProgressBar`).
   ///
   /// Clamped at both ends; `totalPages <= 0` is guarded to `0.0` (no
@@ -125,4 +169,30 @@ abstract final class ProgressEngine {
   static int _dayNumber(int year, int month, int day) =>
       DateTime.utc(year, month, day).millisecondsSinceEpoch ~/
       Duration.millisecondsPerDay;
+}
+
+/// The result of [ProgressEngine.recomputeBook]: a book's derived progress fields
+/// recomputed from its raw, date-ordered `endPage` sequence (C6 / AC-NF5).
+///
+/// [perEntryPagesRead] is positionally aligned with the `orderedEndPages` input
+/// so the caller can write each recomputed delta back onto the matching entry
+/// row; [currentPage] is the `max(startPage, lastEndPage)` invariant; [finished]
+/// is the at-tail finished flag ([ProgressEngine.isFinished]). The caller decides
+/// the `finishedAt` *instant* (it preserves a stored instant when present, else
+/// uses its own fallback clock) — the engine only reports *whether* finished.
+class RecomputedBook {
+  const RecomputedBook({
+    required this.perEntryPagesRead,
+    required this.currentPage,
+    required this.finished,
+  });
+
+  /// The recomputed non-negative day-delta per entry, in input order.
+  final List<int> perEntryPagesRead;
+
+  /// `max(startPage, latest endPage)` — the `currentPage` invariant.
+  final int currentPage;
+
+  /// Whether the recomputed `currentPage` reaches `totalPages`.
+  final bool finished;
 }

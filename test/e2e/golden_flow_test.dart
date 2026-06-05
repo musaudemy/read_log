@@ -227,7 +227,11 @@ void main() {
       ) as BookshelfLoaded;
       expect(afterUndo.finished.any((b) => b.id == book2), isFalse);
       final b2Undone = await repo.getBook(book2);
-      expect(b2Undone!.isFinished, isFalse, reason: 'AC-12/F2: undo un-finishes');
+      expect(
+        b2Undone!.isFinished,
+        isFalse,
+        reason: 'AC-12/F2: undo un-finishes',
+      );
       expect(b2Undone.finishedAt, isNull);
 
       // Re-finish so the rest of the flow has a finished book to round-trip.
@@ -255,15 +259,18 @@ void main() {
       final before = await _snapshot(getIt(), getIt(), fixedNow);
 
       // ---- Step 8: backup round-trip (export → import "replace") -----------
+      // Backup v3: export a `.zip` (schema-driven snapshot + FB2 files) and
+      // re-import it. The DAO-seeded books here carry no FB2 file, so the zip
+      // bundles only the manifest; the round-trip still recomputes deltas.
       final service = getIt<BackupService>();
-      final exportedJson = await service.exportToJson();
-      await service.importReplace(exportedJson);
+      final exportedZip = await service.exportToBytes();
+      await service.importFromBytes(exportedZip);
 
       final afterImport = await _snapshot(getIt(), getIt(), fixedNow);
       expect(
         afterImport,
         before,
-        reason: 'AC-19: round-trip is lossless (books + entries + stats + '
+        reason: 'AC-R18: round-trip is lossless (books + entries + stats + '
             'finished + streak identical; deltas recomputed)',
       );
       expect(
@@ -283,7 +290,7 @@ void main() {
         await getIt.reset();
         final diskDb1 = await AppDatabase.openFile(dbFile);
         wireApp(diskDb1);
-        await getIt<BackupService>().importReplace(exportedJson);
+        await getIt<BackupService>().importFromBytes(exportedZip);
         final persistedBefore = await _snapshot(getIt(), getIt(), fixedNow);
         await getIt.reset();
         await diskDb1.close(); // <-- the "kill"
