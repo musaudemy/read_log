@@ -158,8 +158,17 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   /// The overlay back button: runs the exit sequence then pops the route.
+  ///
+  /// The exit sequence is wrapped so a failing on-exit write (e.g. a DB-fault
+  /// bookmark flush under disk-full/locked/corrupt) can NEVER block the pop —
+  /// the commit/flush is still ATTEMPTED, but the user is never trapped here
+  /// (C-2 regression guard). The progress commit itself is already non-throwing.
   Future<void> _onBack() async {
-    await _settleAndCommitOnExit();
+    try {
+      await _settleAndCommitOnExit();
+    } catch (_) {
+      // Exit must still proceed — never trap the user on a write failure.
+    }
     if (mounted) context.pop();
   }
 
@@ -171,7 +180,15 @@ class _ReaderScreenState extends State<ReaderScreen>
   /// (AC-R14/R16 defeated on the dominant exit path).
   Future<void> _onPopInvoked(bool didPop, Object? result) async {
     if (didPop) return; // already popped (canPop was true) — nothing to do.
-    await _settleAndCommitOnExit();
+    // The exit sequence is wrapped so a failing on-exit write (e.g. a DB-fault
+    // bookmark flush) can NEVER block the pop. Without this guard a throw here
+    // — combined with `canPop: false` — would trap the user on the reader
+    // (system back does nothing). The commit/flush is still attempted.
+    try {
+      await _settleAndCommitOnExit();
+    } catch (_) {
+      // Exit must still proceed — never trap the user on a write failure.
+    }
     // Imperatively pop now that the commit finished. A direct Navigator.pop is
     // NOT re-blocked by `canPop: false` (that only governs back *requests*), so
     // this completes the exit the system back asked for. Use the navigator

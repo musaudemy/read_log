@@ -499,13 +499,23 @@ class ReaderCubit extends Cubit<ReaderState> {
 
   /// Forces the resume bookmark to persist at the current offset (bypasses the
   /// throttle) — used on exit/background.
+  ///
+  /// Best-effort: a DB-fault write (disk full / locked / corrupt) is swallowed
+  /// so the on-exit flush can never throw out of [prepareExit] and block the
+  /// pop (C-2 regression guard). The authoritative progress is the
+  /// `updateCurrentPage` commit; a lost resume-bookmark write only forgoes the
+  /// scroll-restore convenience, never traps the user nor crashes the exit.
   Future<void> flushBookmark() async {
     final bookId = _bookId;
     final current = state;
     if (bookId == null || current is! ReaderLoaded) return;
     _lastPersistedOffset = current.currentCharOffset;
     _lastPersistAt = _clock();
-    await _repository.saveBookmark(bookId, current.currentCharOffset);
+    try {
+      await _repository.saveBookmark(bookId, current.currentCharOffset);
+    } catch (_) {
+      // swallow — a resume-bookmark write failure must not block the exit.
+    }
   }
 
   @override

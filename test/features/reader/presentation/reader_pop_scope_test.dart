@@ -177,6 +177,33 @@ void main() {
 
     await readerCubit.close();
   });
+
+  testWidgets(
+      'C-2 regression: a THROWING on-exit bookmark write must NOT trap the '
+      'user — system back still pops the reader (PopScope canPop:false)',
+      (tester) async {
+    // A DB fault (disk full / locked / corrupt) makes the on-exit bookmark
+    // write throw. The exit sequence runs that write BEFORE the pop; with
+    // `canPop: false` an unguarded throw leaves the user stuck on the reader
+    // (back does nothing). The guard must let the pop proceed regardless.
+    when(() => repo.saveBookmark(any(), any()))
+        .thenThrow(StateError('disk full'));
+
+    final readerCubit = await pumpReaderRoute(tester);
+    dwellReadTo(readerCubit, 4500); // page 3
+
+    // Drive a REAL system back (Android hardware/gesture back).
+    final popped = await tester.binding.handlePopRoute();
+    expect(popped, isTrue, reason: 'back handled by the route PopScope');
+    await tester.pumpAndSettle();
+
+    // The exit must STILL proceed: the reader is gone and we are back on home —
+    // the throwing bookmark write did not trap the user.
+    expect(find.byType(ReaderScreen), findsNothing);
+    expect(find.text('open reader'), findsOneWidget);
+
+    await readerCubit.close();
+  });
 }
 
 /// A mutable fake clock: `call()` returns the current instant; [advance] moves

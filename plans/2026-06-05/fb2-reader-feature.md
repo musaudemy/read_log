@@ -1,6 +1,6 @@
 ---
 name: fb2-reader-feature
-status: ready
+status: done
 created: 2026-06-05
 parent: null
 ---
