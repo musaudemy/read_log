@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/di/locator.dart';
+import '../../../../core/fb2/fb2_document.dart';
 import '../../../../core/theme/theme.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../cubit/reader_cubit.dart';
@@ -47,6 +49,10 @@ class _ReaderScreenState extends State<ReaderScreen>
   int _totalChars = 0;
   bool _restoredBookmark = false;
 
+  /// The current loaded nodes (kept so [_onScroll] can read the **top visible
+  /// node's** `charOffset` — M-1, content-anchored, device-independent).
+  List<Fb2Node> _nodes = const [];
+
   @override
   void initState() {
     super.initState();
@@ -74,16 +80,114 @@ class _ReaderScreenState extends State<ReaderScreen>
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
+  /// Reports the reading position on scroll as the **top visible node's char
+  /// offset** (M-1 / AC-R10/C4). This is *content-anchored*: the same content
+  /// position resolves to the same char offset on every device, regardless of
+  /// font size / screen / orientation — unlike the old `pixels/maxScrollExtent
+  /// * totalChars` pixel ratio, which shifted the saved bookmark when layout
+  /// changed. We introspect the list's sliver to find the first laid-out child
+  /// whose top is at/below the viewport top and map its `index → charOffset`.
   void _onScroll() {
-    if (!_scrollController.hasClients || _totalChars <= 0) return;
-    final position = _scrollController.position;
-    final max = position.maxScrollExtent;
-    final fraction = max <= 0 ? 0.0 : (position.pixels / max).clamp(0.0, 1.0);
-    final offset = (fraction * _totalChars).round();
+    if (!_scrollController.hasClients || _totalChars <= 0 || _nodes.isEmpty) {
+      return;
+    }
+    final index = _topVisibleNodeIndex();
+    if (index == null) return;
+    final offset = _nodes[index].charOffset;
     context.read<ReaderCubit>().onScrollOffset(offset);
   }
 
+  /// The index of the **first node visible at the top of the viewport** — the
+  /// laid-out sliver child whose scroll position is the largest one still at or
+  /// before the current scroll offset. Returns `null` when the render tree is
+  /// not ready (caller no-ops). Pure render-tree introspection; no per-item
+  /// keys (keeps the lazy `ListView.builder` cheap — AC-PERF).
+  int? _topVisibleNodeIndex() {
+    final scrollOffset = _scrollController.position.pixels;
+    final sliver = _findSliverList();
+    if (sliver == null) return null;
+
+    int? bestIndex;
+    double bestLayoutOffset = double.negativeInfinity;
+    var child = sliver.firstChild;
+    while (child != null) {
+      final parentData = child.parentData! as SliverMultiBoxAdaptorParentData;
+      final layoutOffset = parentData.layoutOffset;
+      final index = parentData.index;
+      if (layoutOffset != null && index != null) {
+        // The topmost child whose top has scrolled to/above the viewport top.
+        if (layoutOffset <= scrollOffset + 0.5 &&
+            layoutOffset > bestLayoutOffset) {
+          bestLayoutOffset = layoutOffset;
+          bestIndex = index;
+        }
+      }
+      child = sliver.childAfter(child);
+    }
+
+    // If nothing is at/above the top (e.g. scrolled above the first item),
+    // anchor to the first laid-out child so we never report a stale offset.
+    if (bestIndex == null) {
+      final first = sliver.firstChild;
+      if (first != null) {
+        final pd = first.parentData! as SliverMultiBoxAdaptorParentData;
+        bestIndex = pd.index;
+      }
+    }
+    if (bestIndex == null) return null;
+    return bestIndex.clamp(0, _nodes.length - 1);
+  }
+
+  /// Locates the [RenderSliverMultiBoxAdaptor] (the `ListView.builder`'s sliver)
+  /// under the active scroll position, or `null` if not yet laid out.
+  RenderSliverMultiBoxAdaptor? _findSliverList() {
+    final scrollableContext = _scrollController.position.context.storageContext;
+    final renderObject = scrollableContext.findRenderObject();
+    RenderSliverMultiBoxAdaptor? found;
+    void visit(RenderObject node) {
+      if (found != null) return;
+      if (node is RenderSliverMultiBoxAdaptor) {
+        found = node;
+        return;
+      }
+      node.visitChildren(visit);
+    }
+
+    if (renderObject != null) visit(renderObject);
+    return found;
+  }
+
+  /// The overlay back button: runs the exit sequence then pops the route.
   Future<void> _onBack() async {
+    await _settleAndCommitOnExit();
+    if (mounted) context.pop();
+  }
+
+  /// Handles a **system/gesture back** on this pushed route (C-2). The
+  /// [PopScope] is `canPop: false`, so the framework hands the back here instead
+  /// of popping — we run the SAME exit sequence as [_onBack] (settle → optional
+  /// Save/Keep dialog → commit), then pop ourselves. Without this, Android
+  /// hardware/gesture back would pop the route directly and skip the commit
+  /// (AC-R14/R16 defeated on the dominant exit path).
+  Future<void> _onPopInvoked(bool didPop, Object? result) async {
+    if (didPop) return; // already popped (canPop was true) — nothing to do.
+    await _settleAndCommitOnExit();
+    // Imperatively pop now that the commit finished. A direct Navigator.pop is
+    // NOT re-blocked by `canPop: false` (that only governs back *requests*), so
+    // this completes the exit the system back asked for. Use the navigator
+    // directly (not go_router's `context.pop()`) — we are inside the framework's
+    // pop-handling cycle, where a fresh imperative pop is the reliable path.
+    if (!mounted) return;
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) navigator.pop();
+  }
+
+  /// The shared exit sequence used by BOTH the overlay back button and the
+  /// system-back [PopScope]: settle the final dwell + flush the bookmark, offer
+  /// the conditional Save/Keep dialog when skimmed ahead, then commit. The
+  /// cubit's `_committed` guard makes a double invocation (back + background
+  /// race) a no-op, so this is safe to call once per exit path.
+  Future<void> _settleAndCommitOnExit() async {
     final cubit = context.read<ReaderCubit>();
 
     // Settle the final dwell + flush the bookmark, then decide how to commit.
@@ -101,8 +205,6 @@ class _ReaderScreenState extends State<ReaderScreen>
       save = choice == ExitProgressChoice.save;
     }
     await cubit.commitOnExit(save: save);
-
-    if (mounted) context.pop();
   }
 
   void _applyOrientationLock(bool locked) {
@@ -144,51 +246,93 @@ class _ReaderScreenState extends State<ReaderScreen>
         }
       },
       builder: (context, state) {
-        switch (state) {
-          case ReaderLoading():
-            return const _LoadingCanvas();
-          case ReaderError(:final message):
-            return _ErrorCanvas(message: message, onBack: () => context.pop());
-          case ReaderLoaded loaded:
-            _totalChars = loaded.book.totalChars;
-            return _LoadedCanvas(
-              state: loaded,
-              scrollController: _scrollController,
-              onBack: _onBack,
-              onCanvasTap: () => context.read<ReaderCubit>().toggleOverlay(),
-              onImmersive: (overlayVisible) {
-                // Restore bars while the overlay shows; go immersive otherwise.
-                if (overlayVisible) {
-                  if (_appliedImmersive) {
-                    _exitImmersive();
-                    _appliedImmersive = false;
-                  }
-                } else if (!_appliedImmersive) {
-                  _enterImmersive();
-                  _appliedImmersive = true;
-                }
-              },
-              onFirstLayout: () => _maybeRestoreBookmark(loaded),
-            );
-        }
+        // C-2: intercept system/gesture back ONLY while loaded (there is
+        // progress to commit). Loading/Error canvases pop freely (nothing to
+        // commit), so `canPop` is true for them — their own Back actions work.
+        final canPop = state is! ReaderLoaded;
+        return PopScope(
+          canPop: canPop,
+          onPopInvokedWithResult: _onPopInvoked,
+          child: _buildCanvas(context, state),
+        );
       },
     );
   }
 
+  Widget _buildCanvas(BuildContext context, ReaderState state) {
+    switch (state) {
+      case ReaderLoading():
+        return const _LoadingCanvas();
+      case ReaderError(:final message):
+        return _ErrorCanvas(message: message, onBack: () => context.pop());
+      case ReaderLoaded loaded:
+        _totalChars = loaded.book.totalChars;
+        _nodes = loaded.document.nodes;
+        return _LoadedCanvas(
+          state: loaded,
+          scrollController: _scrollController,
+          onBack: _onBack,
+          onCanvasTap: () => context.read<ReaderCubit>().toggleOverlay(),
+          onImmersive: (overlayVisible) {
+            // Restore bars while the overlay shows; go immersive otherwise.
+            if (overlayVisible) {
+              if (_appliedImmersive) {
+                _exitImmersive();
+                _appliedImmersive = false;
+              }
+            } else if (!_appliedImmersive) {
+              _enterImmersive();
+              _appliedImmersive = true;
+            }
+          },
+          onFirstLayout: () => _maybeRestoreBookmark(loaded),
+        );
+    }
+  }
+
+  /// Restores the resume bookmark on first layout (M-1, the *read* side of the
+  /// content-anchored mapping). The saved value is a CHAR OFFSET (device-
+  /// independent — C4). We resolve it to the **node** whose `charOffset` is the
+  /// largest one at/before the bookmark (the node the user was reading), then
+  /// jump by that node's **index ratio** over the content — content-anchored, so
+  /// the same saved offset lands on the same node regardless of font/screen
+  /// (unlike the prior char→pixel ratio). The next [_onScroll] re-reports the
+  /// exact top-visible node's offset, so any residual estimate self-corrects.
   void _maybeRestoreBookmark(ReaderLoaded loaded) {
     if (_restoredBookmark || loaded.book.bookmarkOffset <= 0) {
       _restoredBookmark = true;
       return;
     }
     _restoredBookmark = true;
+    final nodes = loaded.document.nodes;
+    if (nodes.isEmpty) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scrollController.hasClients) return;
       final max = _scrollController.position.maxScrollExtent;
-      if (max <= 0 || _totalChars <= 0) return;
-      final fraction =
-          (loaded.book.bookmarkOffset / _totalChars).clamp(0.0, 1.0);
+      if (max <= 0) return;
+      final nodeIndex = _nodeIndexForOffset(nodes, loaded.book.bookmarkOffset);
+      // Content-anchored: jump by the target node's position in the node list,
+      // not by a char→pixel ratio (which drifts with font size / layout).
+      final fraction = nodes.length <= 1
+          ? 0.0
+          : (nodeIndex / (nodes.length - 1)).clamp(0.0, 1.0);
       _scrollController.jumpTo(fraction * max);
     });
+  }
+
+  /// The index of the node whose `charOffset` is the largest one at/before
+  /// [offset] (the node containing that reading position). Nodes are in
+  /// ascending `charOffset` order, so this is the last node not past [offset].
+  int _nodeIndexForOffset(List<Fb2Node> nodes, int offset) {
+    var result = 0;
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].charOffset <= offset) {
+        result = i;
+      } else {
+        break;
+      }
+    }
+    return result;
   }
 }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -15,6 +16,7 @@ import '../../../core/utils/date_x.dart';
 import '../../../core/utils/failures.dart';
 import '../../../core/utils/id_generator.dart';
 import '../../../core/utils/result.dart';
+import '../../reader/data/fb2_parse_runner.dart';
 import '../domain/book.dart';
 import '../domain/book_reading_entry.dart';
 import '../domain/book_repository.dart';
@@ -39,9 +41,13 @@ class BookRepositoryImpl implements BookRepository {
     CoverStore? coverStore,
     IdGenerator newId = uuidV4,
     DateTime Function() clock = DateTime.now,
+    Fb2ParseRunner parseRunner = isolateParseFb2,
+    Duration parseTimeout = const Duration(seconds: 20),
   })  : _coverStore = coverStore,
         _newId = newId,
-        _clock = clock;
+        _clock = clock,
+        _parseRunner = parseRunner,
+        _parseTimeout = parseTimeout;
 
   final AppDatabase _db;
   final BookDao _bookDao;
@@ -68,6 +74,16 @@ class BookRepositoryImpl implements BookRepository {
   /// The id seam (ADR-7): mints the client-generated UUID stamped on a freshly
   /// imported book row (the same generator the migration backfill uses).
   final IdGenerator _newId;
+
+  /// The FB2 parse seam (H-1 / Eng C7 / AC-PERF): the **same** isolate runner
+  /// the reader-open path uses, so import parse + cover extraction run **off the
+  /// UI thread** with a timeout (a large/image-heavy import can't jank/ANR).
+  /// Injectable so a test can verify the seam is used (and run inline).
+  final Fb2ParseRunner _parseRunner;
+
+  /// The off-thread parse budget (H-1). On timeout the parse future completes
+  /// with a [TimeoutException], mapped to a typed [ImportFailure].
+  final Duration _parseTimeout;
 
   // ---- Reads (reactive) -----------------------------------------------------
 
@@ -258,9 +274,28 @@ class BookRepositoryImpl implements BookRepository {
   /// file-store write happens here.
   @override
   Future<Result<ImportPreview>> previewImport(String pickedPath) async {
-    final List<int> bytes;
+    // H-2: reject an over-cap file BEFORE reading its full contents / parsing —
+    // a pathologically large file can never run the parse (AC-PARSE-ROBUST). We
+    // check the on-disk length first (cheap stat), so the bytes are never even
+    // read into memory for an oversized file.
+    final file = File(pickedPath);
+    final int fileLength;
     try {
-      bytes = await File(pickedPath).readAsBytes();
+      fileLength = await file.length();
+    } catch (error) {
+      return const Result.failure(
+        ImportFailure('That file could not be read.'),
+      );
+    }
+    if (fileLength > kMaxFb2Bytes) {
+      return const Result.failure(
+        ImportFailure('That file is too large to import.'),
+      );
+    }
+
+    final Uint8List bytes;
+    try {
+      bytes = await file.readAsBytes();
     } catch (error) {
       return const Result.failure(
         ImportFailure('That file could not be read.'),
@@ -269,11 +304,16 @@ class BookRepositoryImpl implements BookRepository {
 
     final Fb2Document doc;
     try {
-      doc = Fb2Parser.parse(bytes);
+      // H-1: parse OFF the UI thread through the same isolate seam the reader
+      // open uses, so a large/image-heavy import can't jank/ANR (Eng C7).
+      doc = await _parseRunner(bytes, timeout: _parseTimeout);
     } on Fb2ParseException catch (e) {
       // Map the typed, XML-free parse message to an import failure (no file
       // copied, no row inserted — TC-R3-IMPORT-008 / AC-PARSE-ROBUST).
       return Result.failure(ImportFailure(e.message, cause: e.cause));
+    } on TimeoutException {
+      const message = 'That file is taking too long to read. Please try again.';
+      return const Result.failure(ImportFailure(message));
     }
 
     // Hash ONCE here (carried into commitImport so the copy step never re-hashes).
@@ -311,12 +351,19 @@ class BookRepositoryImpl implements BookRepository {
     required String hash,
   }) async {
     // 1. Read the picked bytes (the file may have vanished since the preview).
-    final List<int> bytes;
+    final Uint8List bytes;
     try {
       bytes = await File(pickedPath).readAsBytes();
     } catch (error) {
       return const Result.failure(
         ImportFailure('That file could not be read.'),
+      );
+    }
+    // H-2: the file could have grown since the preview — re-guard the cap here
+    // before any copy/parse so an over-cap file is still rejected on commit.
+    if (bytes.length > kMaxFb2Bytes) {
+      return const Result.failure(
+        ImportFailure('That file is too large to import.'),
       );
     }
 
@@ -407,20 +454,22 @@ class BookRepositoryImpl implements BookRepository {
   }
 
   /// Parses [bytes] (already in memory from the copy step) and caches the FB2
-  /// cover under [uuid]. Best-effort: a malformed file or a missing/decode-bad
-  /// cover simply leaves no cached cover (the card falls back to the
+  /// cover under [uuid]. The parse runs OFF the UI thread via the same isolate
+  /// seam as import/open (H-1 / Eng C7) — an image-heavy cover extraction can't
+  /// jank the UI. Best-effort: a malformed file, a missing/decode-bad cover, or
+  /// a parse timeout simply leaves no cached cover (the card falls back to the
   /// placeholder). Never throws — covers are cosmetic.
-  Future<void> _cacheCover(String uuid, List<int> bytes) async {
+  Future<void> _cacheCover(String uuid, Uint8List bytes) async {
     final store = _coverStore;
     if (store == null) return;
     try {
-      final doc = Fb2Parser.parse(bytes);
+      final doc = await _parseRunner(bytes, timeout: _parseTimeout);
       await store.extractFromDocument(uuid, doc);
     } on Fb2ParseException {
       // Already imported successfully above (the metadata parsed in
       // previewImport); a re-parse hiccup just means no cover. Swallow.
     } catch (_) {
-      // Any other cover-extraction failure is non-fatal.
+      // Any other cover-extraction failure (incl. a timeout) is non-fatal.
     }
   }
 

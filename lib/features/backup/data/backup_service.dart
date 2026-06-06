@@ -207,30 +207,60 @@ class BackupService {
     );
   }
 
-  /// Performs the directory swap: move the live `books/` aside to `books_old/`,
-  /// move the freshly-extracted `tmpDir` into place as `books/`, delete the old
-  /// dir, then clear the [marker]. Each rename is atomic on the same volume;
-  /// [reconcile] re-runs this if a crash interrupts it.
+  /// Performs the directory swap **idempotently** (C-1): move the live `books/`
+  /// aside to `books_old/`, move the freshly-extracted `tmpDir` into place as
+  /// `books/`, delete the [marker] (**right after** the tmp→books rename, before
+  /// dropping `books_old/`), then delete the old dir. Each rename is atomic on
+  /// the same volume; [reconcile] re-runs this if a crash interrupts it.
+  ///
+  /// **Idempotency (the data-loss guard, C-1).** A crash *after* the tmp→books
+  /// rename but *before* the marker delete leaves the already-done state
+  /// "marker present + `tmpDir` absent + `books/` present (the NEW files)". A
+  /// re-run must NOT rename that NEW `books/` aside (it would then be deleted as
+  /// `books_old/`, destroying every book file). So when `tmpDir` is absent we
+  /// treat the swap as **already complete** and only clean up the leftovers
+  /// (`books_old/` + marker) — `books/` is the authoritative new library and is
+  /// never moved.
   Future<void> _swapInStagedBooks({
     required Directory booksDir,
     required Directory tmpDir,
     required Directory oldDir,
     required File marker,
   }) async {
+    // Already-done path: the staged dir is gone, so the tmp→books rename has
+    // already happened (only the marker delete / books_old cleanup remains).
+    // Never rename the live (already-new) books/ aside — that is the C-1 bug.
+    if (!await tmpDir.exists()) {
+      if (await booksDir.exists()) {
+        // The NEW library is in place. Just drop the leftovers + clear the marker.
+        if (await marker.exists()) await marker.delete();
+        if (await oldDir.exists()) await oldDir.delete(recursive: true);
+        return;
+      }
+      // Neither tmp nor books exists (a zero-file backup whose books/ was moved
+      // aside but never recreated): restore an empty books/ from books_old if
+      // present, else create it empty.
+      if (await oldDir.exists()) {
+        await oldDir.rename(booksDir.path);
+      } else {
+        await booksDir.create(recursive: true);
+      }
+      if (await marker.exists()) await marker.delete();
+      if (await oldDir.exists()) await oldDir.delete(recursive: true);
+      return;
+    }
+
+    // Fresh swap path: tmpDir holds the staged NEW files.
     if (await oldDir.exists()) await oldDir.delete(recursive: true);
     if (await booksDir.exists()) {
       await booksDir.rename(oldDir.path);
     }
-    // tmpDir must exist here (we just extracted into it / it survived a crash).
-    if (await tmpDir.exists()) {
-      await tmpDir.rename(booksDir.path);
-    } else {
-      // No staged dir at all (e.g. a backup with zero book files): the new
-      // library has no files. Ensure books/ exists empty.
-      await booksDir.create(recursive: true);
-    }
-    if (await oldDir.exists()) await oldDir.delete(recursive: true);
+    await tmpDir.rename(booksDir.path);
+    // Delete the marker IMMEDIATELY after the tmp→books rename succeeds (C-1):
+    // from here the new library is in place, so any re-run must see "already
+    // done" and never re-enter the rename-aside path above.
     if (await marker.exists()) await marker.delete();
+    if (await oldDir.exists()) await oldDir.delete(recursive: true);
   }
 
   /// Wipes every table and generic-inserts the snapshot rows inside ONE
@@ -391,6 +421,11 @@ class BackupService {
   ///  * **No marker, but a stale `books_import_tmp/` exists** ⇒ a *pre-commit*
   ///    crash (step 2/3) left staged files the DB never adopted; discard them
   ///    (the live `books/` is the source of truth).
+  ///  * **No marker + a `books_old/` while `books/` is present & non-empty** ⇒
+  ///    the rename-aside finished and `books/` is authoritative; drop the
+  ///    orphaned old dir. **But (M-2)** if `books/` is missing or empty we
+  ///    *refuse* to delete `books_old/` — that would discard the only surviving
+  ///    copy — and instead recover `books/` from it (belt-and-suspenders w/ C-1).
   Future<void> reconcile() async {
     final booksDir = _fileStore.booksDir;
     final parent = booksDir.parent;
@@ -412,11 +447,22 @@ class BackupService {
     // No commit happened: clean any pre-commit leftovers.
     if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
     if (await oldDir.exists()) {
-      // A `books_old/` with NO marker means the rename-aside finished but the
-      // marker was already cleared / the new books/ is in place — `books/` is
-      // authoritative; drop the orphaned old dir.
-      await oldDir.delete(recursive: true);
+      // M-2: only drop `books_old/` when `books/` is the authoritative library
+      // (present AND non-empty). If `books/` is missing or empty, `books_old/`
+      // is the only surviving copy — recover it rather than destroy data.
+      if (await _isPopulatedDir(booksDir)) {
+        await oldDir.delete(recursive: true);
+      } else {
+        if (await booksDir.exists()) await booksDir.delete(recursive: true);
+        await oldDir.rename(booksDir.path);
+      }
     }
+  }
+
+  /// Whether [dir] exists and contains at least one entry (M-2 emptiness check).
+  Future<bool> _isPopulatedDir(Directory dir) async {
+    if (!await dir.exists()) return false;
+    return dir.list().isEmpty.then((empty) => !empty);
   }
 
   // ---- Helpers --------------------------------------------------------------

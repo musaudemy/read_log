@@ -6,6 +6,7 @@
 // for the orphan-avoidance + delete-failure tests (everything else is real), to
 // prove the copy-then-insert / row-then-file consistency.
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Insertable;
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +14,8 @@ import 'package:path/path.dart' as p;
 import 'package:read_log/core/database/app_database.dart';
 import 'package:read_log/core/database/daos/book_dao.dart';
 import 'package:read_log/core/database/daos/reading_entry_dao.dart';
+import 'package:read_log/core/fb2/fb2_document.dart';
+import 'package:read_log/core/fb2/fb2_parser.dart';
 import 'package:read_log/core/fb2/synthetic_pages.dart';
 import 'package:read_log/core/notifications/reminder_scheduler.dart';
 import 'package:read_log/core/utils/failures.dart';
@@ -56,12 +59,26 @@ void main() {
   late FakeIdGenerator ids;
   late BookFileStore store;
   late BookRepositoryImpl repo;
+  late int seamCalls; // H-1: counts parse-seam invocations (proves off-thread)
   final clock = DateTime(2026, 6, 5, 9);
+
+  /// An inline [Fb2ParseRunner] standing in for the isolate seam: it parses
+  /// synchronously (deterministic, no real isolate) but counts invocations so a
+  /// test can prove the import path routes parse THROUGH the injectable seam
+  /// (H-1 / Eng C7) rather than calling `Fb2Parser.parse` directly.
+  Future<Fb2Document> countingRunner(
+    Uint8List bytes, {
+    required Duration timeout,
+  }) async {
+    seamCalls++;
+    return Fb2Parser.parse(bytes);
+  }
 
   setUp(() async {
     db = newTestDatabase();
     bookDao = db.bookDao;
     entryDao = db.readingEntryDao;
+    seamCalls = 0;
 
     tempRoot = await Directory.systemTemp.createTemp('readlog_import_');
     booksDir = Directory(p.join(tempRoot.path, 'books'));
@@ -78,6 +95,7 @@ void main() {
       store,
       newId: ids.next,
       clock: () => clock,
+      parseRunner: countingRunner,
     );
   });
 
@@ -126,6 +144,43 @@ void main() {
       expect(preview.hash, isNotEmpty);
 
       // Pure preview: nothing written yet.
+      expect(await bookDao.getAllBooks(), isEmpty);
+      expect(booksDirFileCount(), 0);
+    });
+
+    // H-1 (AC-PERF / Eng C7): import parse runs THROUGH the injectable isolate
+    // seam (off the UI thread), not via a direct `Fb2Parser.parse` call.
+    test('H-1: previewImport parses via the injectable isolate seam', () async {
+      final path = await pickedFb2('meta.fb2', fb2Metamorphosis());
+      expect(seamCalls, 0);
+
+      final preview = previewOf(await repo.previewImport(path));
+
+      expect(preview.metadata.title, 'The Metamorphosis');
+      expect(
+        seamCalls,
+        greaterThanOrEqualTo(1),
+        reason: 'import parse must route through the parse-runner seam (H-1)',
+      );
+    });
+
+    // H-2 (AC-PARSE-ROBUST): an over-cap file is rejected with a typed
+    // ImportFailure BEFORE any parse — the parse seam is never invoked.
+    test('H-2: an over-cap file is rejected before parse (no seam call)',
+        () async {
+      // Write a file just over the cap (sparse-allocated; no real GB of bytes).
+      final big = File(p.join(sourceDir.path, 'huge.fb2'));
+      final raf = await big.open(mode: FileMode.write);
+      await raf.truncate(kMaxFb2Bytes + 1);
+      await raf.close();
+
+      final result = await repo.previewImport(big.path);
+
+      expect(result.isFailure, isTrue);
+      expect(result.failureOrNull, isA<ImportFailure>());
+      expect(result.failureOrNull!.message, isNot(contains('<')));
+      expect(seamCalls, 0, reason: 'over-cap file must not be parsed (H-2)');
+      // Nothing written.
       expect(await bookDao.getAllBooks(), isEmpty);
       expect(booksDirFileCount(), 0);
     });
@@ -293,6 +348,7 @@ void main() {
         store,
         newId: ids.next,
         clock: () => clock,
+        parseRunner: countingRunner,
       );
       final path = await pickedFb2('meta.fb2', fb2Metamorphosis());
       // Build the preview with the REAL dao (findByFileHash isn't overridden).

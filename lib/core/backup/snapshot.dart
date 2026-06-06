@@ -53,7 +53,8 @@ class DatabaseSnapshot {
     required this.schemaVersion,
     required this.exportedAt,
     required this.tables,
-  });
+    Map<String, Set<String>> coveredColumns = const {},
+  }) : _coveredColumns = coveredColumns;
 
   /// The backup *format* version written by [build]. Distinct from
   /// [schemaVersion]: the format is the manifest layout; the schema is the DB.
@@ -74,6 +75,16 @@ class DatabaseSnapshot {
   /// Insertion order is the table order from [GeneratedDatabase.allTables]
   /// (parents before children — the FK insert order the import relies on).
   final Map<String, List<Map<String, Object?>>> tables;
+
+  /// Per-table set of columns the dump is contractually expected to carry,
+  /// captured at [build] time directly from the **live schema** (each table's
+  /// `$columns` minus the denylist) — so it is the full column set **even for a
+  /// table that held zero rows**. [coveredColumns] reads this so the schema-
+  /// coverage guard (TC-R8-SNAP-004) never depends on a present row (M-3): a
+  /// row-keys-derived coverage set would be empty for an empty table and let a
+  /// new column slip through silently. Empty for a parsed snapshot (no live
+  /// schema is available), where [coveredColumns] falls back to the dumped keys.
+  final Map<String, Set<String>> _coveredColumns;
 
   /// The current backup *format* version.
   static const int currentFormatVersion = 3;
@@ -108,6 +119,7 @@ class DatabaseSnapshot {
     required DateTime exportedAt,
   }) async {
     final tables = <String, List<Map<String, Object?>>>{};
+    final covered = <String, Set<String>>{};
     for (final table in db.allTables) {
       final name = table.actualTableName;
       // Keep only the columns we snapshot (drop the denylist) — and remember
@@ -116,6 +128,9 @@ class DatabaseSnapshot {
         for (final c in table.$columns)
           if (!isDenylisted(name, c.$name)) c,
       ];
+      // Record the covered column set from the LIVE SCHEMA — present even when
+      // the table holds zero rows (M-3 / the schema-coverage guard).
+      covered[name] = {for (final c in columns) c.$name};
       final rows = await db
           .customSelect('SELECT * FROM "$name"', readsFrom: {table}).get();
       tables[name] = [
@@ -130,7 +145,21 @@ class DatabaseSnapshot {
       schemaVersion: db.schemaVersion,
       exportedAt: exportedAt,
       tables: tables,
+      coveredColumns: covered,
     );
+  }
+
+  /// The columns the snapshot is contractually expected to carry for
+  /// [tableName] — captured from the **live schema** at [build] time (so it is
+  /// the full non-denylist column set even for a table that held zero rows;
+  /// M-3). For a parsed snapshot (no live schema), falls back to the union of
+  /// keys actually present across the dumped rows.
+  Set<String> coveredColumns(String tableName) {
+    final recorded = _coveredColumns[tableName];
+    if (recorded != null) return recorded;
+    return {
+      for (final row in rowsFor(tableName)) ...row.keys,
+    };
   }
 
   /// The manifest as a pretty-printed JSON string (human-readable file).

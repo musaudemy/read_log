@@ -146,6 +146,18 @@ class ReaderCubit extends Cubit<ReaderState> {
       return;
     }
 
+    // H-2: reject an over-cap file BEFORE parsing (AC-PARSE-ROBUST) — a
+    // pathologically large file can never run the (CPU/memory-bound) parse.
+    if (bytes.length > kMaxFb2Bytes) {
+      emit(
+        const ReaderError(
+          kind: ReaderErrorKind.parseFailed,
+          message: 'This book is too large to open.',
+        ),
+      );
+      return;
+    }
+
     final Fb2Document document;
     try {
       document = await _parseRunner(bytes, timeout: _parseTimeout);

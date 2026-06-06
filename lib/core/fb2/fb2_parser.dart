@@ -7,6 +7,14 @@ import 'fb2_document.dart';
 import 'fb2_metadata.dart';
 import 'windows1251.dart';
 
+/// The hard ceiling on an FB2 file's size (bytes), the AC-PARSE-ROBUST guard
+/// (H-2). Files larger than this are **rejected before any read/parse** — both
+/// on import (a typed `ImportFailure`) and on open (a typed `ReaderError`) — so
+/// a pathologically large/image-heavy file can never run the (CPU/memory-bound)
+/// XML parse and OOM/ANR the app. 32 MiB comfortably exceeds any real FB2 (the
+/// AC-PERF "large" fixture is ~6 MB) while staying well under a memory cliff.
+const int kMaxFb2Bytes = 32 * 1024 * 1024;
+
 /// A typed, **user-safe** FB2 parse failure.
 ///
 /// The contract (AC-PARSE-ROBUST / CEO 4.4):

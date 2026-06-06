@@ -123,21 +123,35 @@ void main() {
   test(
       'TC-R8-SNAP-004 (schema-coverage guard): EVERY live column is either in '
       'the snapshot or on the explicit denylist', () async {
+    // M-3: the expected (snapshot-able) column set is derived from the LIVE
+    // SCHEMA (`table.$columns`), NOT from a dumped row's keys. Deriving from a
+    // dumped row only "covers" a table that happens to be seeded — an EMPTY
+    // table dumps no rows, so a row-derived set is `{}` and every one of its
+    // columns would be vacuously skipped (the guard would slip). Building the
+    // expectation from `$columns` means an empty table is still fully checked:
+    // for each such column the snapshot MUST advertise it (in `coveredColumns`)
+    // or it MUST be denylisted. We seed only `books`'s siblings sparsely (one
+    // table deliberately left empty below) to prove the guard no longer relies
+    // on a present row.
     await seedEverything();
     final snap = await DatabaseSnapshot.build(db, exportedAt: exportedAt);
 
     final uncovered = <String>[];
     for (final table in db.allTables) {
       final tableName = table.actualTableName;
-      final dumped = snap.rowsFor(tableName).isEmpty
-          ? <String>{}
-          : snap.rowsFor(tableName).first.keys.toSet();
-      for (final col in table.$columns) {
-        final inSnapshot = dumped.contains(col.$name);
-        final denylisted = DatabaseSnapshot.isDenylisted(tableName, col.$name);
-        if (!inSnapshot && !denylisted) {
-          uncovered.add('$tableName.${col.$name}');
-        }
+      // The set of columns the snapshot is contractually expected to carry for
+      // this table — derived from the live schema minus the denylist. This is
+      // independent of whether any ROW was dumped (so empty tables are covered).
+      final expected = {
+        for (final col in table.$columns)
+          if (!DatabaseSnapshot.isDenylisted(tableName, col.$name)) col.$name,
+      };
+      // What the snapshot actually advertises it carries for this table —
+      // schema-driven (the builder's own column selection), so it is present
+      // even when the table held zero rows.
+      final covered = snap.coveredColumns(tableName);
+      for (final name in expected) {
+        if (!covered.contains(name)) uncovered.add('$tableName.$name');
       }
     }
     expect(
@@ -150,8 +164,30 @@ void main() {
           'denylist in DatabaseSnapshot.denylistedColumns.',
     );
 
-    // And the guard is meaningful: the denylist is non-empty + exactly the
-    // reminders (so the guard can't pass by denylisting everything).
+    // The guard is meaningful even for an EMPTY table: clear every row of a
+    // table and re-introspect — its columns are STILL fully covered (proving the
+    // expectation is schema-derived, not row-derived; this is the exact case a
+    // row-keys guard would have silently skipped — M-3).
+    await db.customStatement('DELETE FROM "reading_entries"');
+    final emptied = await DatabaseSnapshot.build(db, exportedAt: exportedAt);
+    expect(emptied.rowsFor('reading_entries'), isEmpty);
+    final entriesTable =
+        db.allTables.firstWhere((t) => t.actualTableName == 'reading_entries');
+    final expectedEntryCols = {
+      for (final col in entriesTable.$columns)
+        if (!DatabaseSnapshot.isDenylisted('reading_entries', col.$name))
+          col.$name,
+    };
+    expect(
+      emptied.coveredColumns('reading_entries'),
+      expectedEntryCols,
+      reason:
+          'An EMPTY table must still report full column coverage from the live '
+          'schema — a row-keys-derived guard would vacuously pass here.',
+    );
+
+    // And the guard can not pass by denylisting everything: the denylist is
+    // non-empty and exactly the reminders.
     expect(
       DatabaseSnapshot.denylistedColumns,
       {'books.reminder_enabled', 'books.reminder_time'},

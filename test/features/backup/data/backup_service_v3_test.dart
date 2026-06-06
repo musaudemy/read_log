@@ -121,6 +121,8 @@ void main() {
       File(p.join(booksDir.path, 'book-1.fb2')).existsSync();
   List<int> bookFileBytes() =>
       File(p.join(booksDir.path, 'book-1.fb2')).readAsBytesSync();
+  List<int> bookFileBytesNamed(String name) =>
+      File(p.join(booksDir.path, name)).readAsBytesSync();
 
   Future<int> count(String table) async {
     final r =
@@ -420,6 +422,41 @@ void main() {
     expect(marker.existsSync(), isFalse);
   });
 
+  // -------------------------------------------------------------------------
+  // C-1 (CRITICAL — data loss): a crash AFTER the tmp->books rename but BEFORE
+  // the marker is deleted leaves "marker present + tmp absent + books holding
+  // the NEW files". A re-run of reconcile() must treat this as swap-already-
+  // done and NOT rename the new books/ aside (which would then be deleted as
+  // books_old/, destroying every book file). Idempotent swap.
+  // -------------------------------------------------------------------------
+  test('C-1: reconcile is idempotent — marker + tmp-absent + new books survive',
+      () async {
+    // Arrange the exact on-disk state of a crash AFTER tmp->books rename but
+    // BEFORE the marker delete:
+    //   * `books/` already holds the NEW files (the swap's rename succeeded).
+    //   * `books_import_tmp/` is ABSENT (it became books/).
+    //   * the `.swap_pending` marker is STILL present (the crash beat its delete).
+    await booksDir.create(recursive: true);
+    await File(p.join(booksDir.path, 'new.fb2'))
+        .writeAsBytes(utf8.encode('NEW'));
+    final marker = File(p.join(booksRoot.path, '.swap_pending'));
+    await marker.writeAsString('books_import_tmp');
+
+    // A second reconcile (the re-run after the crash) must be a safe no-op for
+    // the files: the NEW library survives, the marker is cleared.
+    await service.reconcile();
+
+    expect(
+      File(p.join(booksDir.path, 'new.fb2')).existsSync(),
+      isTrue,
+      reason: 'the already-swapped-in NEW book file must survive reconcile',
+    );
+    expect(utf8.decode(bookFileBytesNamed('new.fb2')), 'NEW');
+    expect(tmpExists(), isFalse);
+    expect(oldExists(), isFalse);
+    expect(marker.existsSync(), isFalse);
+  });
+
   test('reconcile with NO pending swap discards a stale pre-commit tmp dir',
       () async {
     await booksDir.create(recursive: true);
@@ -436,6 +473,28 @@ void main() {
     // The live library is authoritative; the stale staging is discarded.
     expect(File(p.join(booksDir.path, 'live.fb2')).existsSync(), isTrue);
     expect(tmpDir.existsSync(), isFalse);
+  });
+
+  // -------------------------------------------------------------------------
+  // M-2: a no-marker `books_old/` while `books/` is missing/empty must NOT be
+  // deleted (it is the only surviving copy) — reconcile recovers books/ from it.
+  // -------------------------------------------------------------------------
+  test('M-2: no-marker books_old is recovered (not deleted) when books/ empty',
+      () async {
+    // books/ exists but is EMPTY; books_old/ holds the only surviving file; no
+    // marker (the rename-aside happened but the swap never completed).
+    await booksDir.create(recursive: true);
+    final oldDir = Directory(p.join(booksRoot.path, 'books_old'));
+    await oldDir.create(recursive: true);
+    await File(p.join(oldDir.path, 'survivor.fb2'))
+        .writeAsBytes(utf8.encode('SURVIVOR'));
+
+    await service.reconcile();
+
+    // books/ recovered from books_old/; the file survives; books_old/ gone.
+    expect(File(p.join(booksDir.path, 'survivor.fb2')).existsSync(), isTrue);
+    expect(utf8.decode(bookFileBytesNamed('survivor.fb2')), 'SURVIVOR');
+    expect(oldExists(), isFalse);
   });
 
   test('reconcile is a no-op when nothing is pending', () async {

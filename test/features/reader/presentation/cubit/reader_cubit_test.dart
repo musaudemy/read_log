@@ -167,6 +167,29 @@ void main() {
       expect((cubit.state as ReaderError).kind, ReaderErrorKind.parseFailed);
       await cubit.close();
     });
+
+    // H-2 (AC-PARSE-ROBUST): an over-cap file is rejected with a typed
+    // ReaderError BEFORE the parse seam is invoked (no hang/OOM on open).
+    test('H-2: over-cap file → typed reader error, parse seam never called',
+        () async {
+      when(() => repo.readBookBytes(any()))
+          .thenAnswer((_) async => Uint8List(kMaxFb2Bytes + 1));
+      var seamCalled = false;
+      Future<Fb2Document> seam(Uint8List b, {required Duration timeout}) async {
+        seamCalled = true;
+        return document;
+      }
+
+      final cubit = build(parseRunner: seam);
+      await cubit.open(7);
+
+      final state = cubit.state as ReaderError;
+      expect(state.kind, ReaderErrorKind.parseFailed);
+      expect(state.message, isNotEmpty);
+      expect(state.message.contains('<'), isFalse, reason: 'no raw XML');
+      expect(seamCalled, isFalse, reason: 'over-cap file must not be parsed');
+      await cubit.close();
+    });
   });
 
   group('ReaderCubit scroll → page + TOC jump (TC-R6-CUBIT-002/003)', () {
