@@ -185,6 +185,11 @@ class _RecoveryApp extends StatelessWidget {
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: ThemeMode.system,
+      // reader-polish-2 Task C / AC-P5: the recovery screen is a non-reader
+      // surface too — give it the same brightness-correct system nav bar so its
+      // nav-bar buttons aren't white in dark mode (consistent app-wide).
+      builder: (context, child) =>
+          SystemUiTheme(child: child ?? const SizedBox.shrink()),
       home: DbRecoveryScreen(message: message, onRetry: _retry),
     );
   }

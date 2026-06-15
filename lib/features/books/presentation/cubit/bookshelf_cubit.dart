@@ -22,13 +22,23 @@ part 'bookshelf_state.dart';
 ///  * **Reading**     — started (`book.isStarted`) and not finished
 ///  * **Not started** — not started and not finished
 ///
-/// All state is [Equatable]. The cubit only reads, so no clock is injected.
+/// All state is [Equatable]. The read path needs no clock; the quick-action
+/// [markFinished] write needs "now" for the finish instant, so a `DateTime
+/// Function()` [clock] is injected (the project's clock-seam convention — never
+/// a hidden `DateTime.now()` in logic). Production defaults to [DateTime.now];
+/// the locator threads the app-wide clock so a test entrypoint can fix it.
 class BookshelfCubit extends Cubit<BookshelfState> {
-  BookshelfCubit(this._repository) : super(const BookshelfLoading()) {
+  BookshelfCubit(this._repository, {DateTime Function() clock = DateTime.now})
+      : _clock = clock,
+        super(const BookshelfLoading()) {
     _subscribe();
   }
 
   final BookRepository _repository;
+
+  /// The app-wide "now" seam — stamps [markFinished]'s finish instant
+  /// deterministically under test (parent contract: no hidden `DateTime.now()`).
+  final DateTime Function() _clock;
 
   StreamSubscription<List<Book>>? _sub;
 
@@ -69,6 +79,40 @@ class BookshelfCubit extends Cubit<BookshelfState> {
   /// (`confirmDestructive`).
   Future<void> deleteBook(int id) async {
     await _repository.deleteBook(id);
+  }
+
+  /// Resets the book with [id] for a deliberate re-read (AC-R15 / quick action),
+  /// delegating to [BookRepository.resetReadingProgress]. The shelf transitions
+  /// back to Not started reactively via `watchAllBooks`. The destructive confirm
+  /// is the caller's responsibility (`confirmDestructive`).
+  Future<void> resetProgress(int id) async {
+    await _repository.resetReadingProgress(id);
+  }
+
+  /// Flags the book with [id] finished (AC-6B / quick action), passing the
+  /// injected [clock]'s "now" for the finish instant. It moves to the Finished
+  /// shelf reactively; today's total / streak / habits are untouched (the repo
+  /// writes no reading entry — AC-6D).
+  Future<void> markFinished(int id) async {
+    await _repository.markFinished(id, now: _clock());
+  }
+
+  /// Edits the book's metadata (AC-6C / quick action) — only the **provided**
+  /// fields. The library reflects the change live via `watchAllBooks`.
+  Future<void> updateMetadata(
+    int id, {
+    String? title,
+    String? author,
+    String? seriesName,
+    String? seriesIndex,
+  }) async {
+    await _repository.updateMetadata(
+      id,
+      title: title,
+      author: author,
+      seriesName: seriesName,
+      seriesIndex: seriesIndex,
+    );
   }
 
   @override

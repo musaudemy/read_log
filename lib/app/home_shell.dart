@@ -64,6 +64,15 @@ class _HomeShellState extends State<HomeShell> {
           index: _index,
           children: _tabs,
         ),
+        // reader-polish-3 Fix C / AC-Q3: with the system nav bar forced
+        // transparent + contrast-enforcement off (see `AppSystemUi`), the dark
+        // area behind it must come from the APP. This M3 `NavigationBar` paints
+        // its `surfaceContainer` tonal surface into the bottom inset by default
+        // (it pads itself by `MediaQuery.viewPadding.bottom`), so the region
+        // reads as the dark tonal surface in dark mode rather than a white
+        // scrim. Do NOT wrap it in a `SafeArea` / set `extendBody` — that would
+        // pull the surface out of the inset and let the (now scrim-less) window
+        // show, reintroducing the problem.
         bottomNavigationBar: NavigationBar(
           key: const Key('home_nav_bar'),
           selectedIndex: _index,

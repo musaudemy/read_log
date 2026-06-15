@@ -5,10 +5,13 @@ import 'package:path/path.dart' as p;
 
 import '../database/app_database.dart';
 import '../database/daos/book_dao.dart';
+import '../database/daos/bookmarks_dao.dart';
 import '../database/daos/habit_dao.dart';
+import '../database/daos/reader_controls_dao.dart';
 import '../database/daos/reader_settings_dao.dart';
 import '../database/daos/reading_entry_dao.dart';
 import '../notifications/reminder_scheduler.dart';
+import '../reader/volume_key_channel.dart';
 import '../utils/id_generator.dart';
 import '../../features/backup/data/backup_service.dart';
 import '../../features/backup/presentation/cubit/backup_cubit.dart';
@@ -26,8 +29,12 @@ import '../../features/habits/domain/habit_repository.dart';
 import '../../features/habits/presentation/cubit/habit_detail_cubit.dart';
 import '../../features/habits/presentation/cubit/habit_form_cubit.dart';
 import '../../features/habits/presentation/cubit/habits_cubit.dart';
+import '../../features/reader/data/bookmarks_repository_impl.dart';
+import '../../features/reader/data/reader_controls_store_impl.dart';
 import '../../features/reader/data/reader_repository_impl.dart';
 import '../../features/reader/data/reader_settings_store_impl.dart';
+import '../../features/reader/domain/bookmarks_repository.dart';
+import '../../features/reader/domain/reader_controls_store.dart';
 import '../../features/reader/domain/reader_repository.dart';
 import '../../features/reader/domain/reader_settings_store.dart';
 import '../../features/reader/presentation/cubit/reader_cubit.dart';
@@ -74,6 +81,7 @@ Future<void> configureDependencies({
   IdGenerator? newId,
   BookFileStore? fileStore,
   CoverStore? coverStore,
+  VolumeKeyChannel? volumeKeyChannel,
 }) async {
   final idGen = newId ?? uuidV4;
   final db = database ?? await AppDatabase.open(newId: idGen);
@@ -97,6 +105,7 @@ Future<void> configureDependencies({
     newId: idGen,
     fileStore: store,
     coverStore: covers,
+    volumeKeyChannel: volumeKeyChannel,
   );
 }
 
@@ -135,6 +144,7 @@ void registerDatabaseDependencies(
   IdGenerator? newId,
   BookFileStore? fileStore,
   CoverStore? coverStore,
+  VolumeKeyChannel? volumeKeyChannel,
 }) {
   // One app-wide clock for every "today"-dependent collaborator (parent
   // contract: no hidden DateTime.now()). Production ⇒ the real wall clock.
@@ -157,6 +167,17 @@ void registerDatabaseDependencies(
       reminderScheduler ?? LocalNotificationsReminderScheduler(clock: nowFn),
       dispose: (scheduler) => scheduler.dispose(),
     )
+    // The native volume-key interception seam (P1 / AC-P1). Shared infra like
+    // the reminder scheduler: a lazy singleton so it's only built when the
+    // reader first asks for it (a plain test that never opens the reader never
+    // touches the platform channel). Production defaults to the real channel
+    // (a no-op off-Android / when no host answers); tests inject a stub bound
+    // to a mock MethodChannel. The `dispose` releases its broadcast controller +
+    // detaches the native handler on a locator `reset()` (DB-recovery retry).
+    ..registerLazySingleton<VolumeKeyChannel>(
+      () => volumeKeyChannel ?? VolumeKeyChannel(),
+      dispose: (channel) => channel.dispose(),
+    )
     ..registerLazySingleton<BookDao>(() => getIt<AppDatabase>().bookDao)
     ..registerLazySingleton<ReadingEntryDao>(
       () => getIt<AppDatabase>().readingEntryDao,
@@ -164,6 +185,12 @@ void registerDatabaseDependencies(
     ..registerLazySingleton<HabitDao>(() => getIt<AppDatabase>().habitDao)
     ..registerLazySingleton<ReaderSettingsDao>(
       () => getIt<AppDatabase>().readerSettingsDao,
+    )
+    ..registerLazySingleton<ReaderControlsDao>(
+      () => getIt<AppDatabase>().readerControlsDao,
+    )
+    ..registerLazySingleton<BookmarksDao>(
+      () => getIt<AppDatabase>().bookmarksDao,
     )
     ..registerLazySingleton<BookRepository>(
       () => BookRepositoryImpl(
@@ -203,6 +230,21 @@ void registerDatabaseDependencies(
     ..registerLazySingleton<ReaderSettingsStore>(
       () => ReaderSettingsStoreImpl(getIt<ReaderSettingsDao>()),
     )
+    // The global reading-controls config (Epic A / A0b). Interface-typed (the
+    // cubit/page depend only on `ReaderControlsStore`, never the impl — enforced
+    // by the store-interface grep). Wraps the single-row DAO + codec; the store
+    // lazily materialises the default row on first read (ADR-A2). Wired into the
+    // ReaderCubit factory below.
+    ..registerLazySingleton<ReaderControlsStore>(
+      () => ReaderControlsStoreImpl(getIt<ReaderControlsDao>()),
+    )
+    // The user bookmarks + highlights persistence (Epic C / ADR-C2/C3).
+    // Interface-typed (the cubit/page depend only on `BookmarksRepository`,
+    // never the impl — enforced by the interface grep, TC-C-GREP-003). Wraps the
+    // BookmarksDao (rows ↔ domain); never touches Books.* (AC-C7).
+    ..registerLazySingleton<BookmarksRepository>(
+      () => BookmarksRepositoryImpl(getIt<BookmarksDao>()),
+    )
     // ---- Backup (SP-10) ---------------------------------------------------
     // Export/import service over the one DB + DAOs; a lazy singleton (stateless
     // apart from the injected clock). The Settings cubit is a factory (fresh
@@ -222,7 +264,7 @@ void registerDatabaseDependencies(
     // (Eng C9) into Reading / Not started / Finished. Replaces the old
     // active/finished BooksCubit.
     ..registerFactory<BookshelfCubit>(
-      () => BookshelfCubit(getIt<BookRepository>()),
+      () => BookshelfCubit(getIt<BookRepository>(), clock: nowFn),
     )
     // The FB2 import flow (sp-r5): file_picker → previewImport → metadata sheet
     // → commitImport. The ONLY way to add a book (AC-R6). The file picker is the
@@ -265,10 +307,17 @@ void registerDatabaseDependencies(
       () => ReaderCubit(
         repository: getIt<ReaderRepository>(),
         settingsStore: getIt<ReaderSettingsStore>(),
+        // The global reading-controls config seam (Epic A / ADR-A2) — separate
+        // from the per-book settings store; drives the brightness dimmer + the
+        // volume/tap action maps.
+        controlsStore: getIt<ReaderControlsStore>(),
         // The exit-commit drives the **unchanged** updateCurrentPage engine
         // (AC-NF5) so a reader close updates the headline / streak / habits
         // (AC-R16) — the reader is a new caller, not new math.
         bookRepository: getIt<BookRepository>(),
+        // The bookmarks + highlights seam (Epic C / ADR-C2/C3) — interface-typed;
+        // writes only the bookmarks/highlights tables, never Books.* (AC-C7).
+        bookmarksRepository: getIt<BookmarksRepository>(),
         clock: nowFn,
       ),
     )

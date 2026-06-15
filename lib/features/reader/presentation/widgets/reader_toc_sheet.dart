@@ -6,7 +6,7 @@ import '../cubit/reader_cubit.dart';
 
 /// Opens the TOC sheet (design-spec B.5) over the [cubit]. Tapping an entry
 /// closes the sheet and jumps the canvas to its char offset — a **navigation**
-/// jump (`cubit.jumpToToc`, `isJump: true` to r7). A flat/empty book shows an
+/// jump (`cubit.jumpToOffset`, `isJump: true` to r7). A flat/empty book shows an
 /// inline "no chapters" line.
 Future<void> showReaderTocSheet(
   BuildContext context,

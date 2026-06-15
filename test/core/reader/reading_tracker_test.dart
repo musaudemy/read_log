@@ -100,6 +100,59 @@ void main() {
       // Confirmed only advanced to p3 (the only ≥T scroll dwell).
       expect(pageOf(tracker.confirmedOffset), 3);
     });
+
+    test(
+        'TC-R7-TRACK-010 (BUG D part 2): a forward JUMP breaks contiguity — a '
+        'long dwell-read AT the jump landing does NOT confirm across the skipped '
+        'gap (confirmed stays at the pre-jump frontier)', () {
+      final tracker = ReadingTracker();
+      feedEvents(tracker, [
+        // Contiguously dwell-read p0..p3 (confirmed advances to p3).
+        TrackerEvent(offsetOfPage(1), t + 10),
+        TrackerEvent(offsetOfPage(2), t + 10),
+        TrackerEvent(offsetOfPage(3), t + 10),
+        // JUMP far ahead to p50, then SCROLL one page forward and dwell long.
+        // The scroll AT/after the jump landing must NOT confirm — it is reading
+        // in the jumped-to region, not contiguous with the confirmed frontier.
+        TrackerEvent(offsetOfPage(50), 200, isJump: true), // jump landing
+        TrackerEvent(offsetOfPage(51), 5000), // long scroll-read after the jump
+      ]);
+
+      // Confirmed must stay at p3 — the jumped-over span (p4..p51) is NOT read.
+      expect(
+        pageOf(tracker.confirmedOffset),
+        3,
+        reason:
+            'a jump breaks contiguity; reading from a far jump landing must '
+            'not confirm across the gap',
+      );
+      // Bookmark followed the latest position (p51).
+      expect(pageOf(tracker.bookmarkOffset), 51);
+    });
+
+    test(
+        'TC-R7-TRACK-011: after a forward jump, scrolling BACK into the '
+        'confirmed+1 band reconnects contiguity (forward reading confirms again)',
+        () {
+      final tracker = ReadingTracker();
+      feedEvents(tracker, [
+        TrackerEvent(offsetOfPage(1), t + 10), // confirm p1
+        TrackerEvent(offsetOfPage(2), t + 10), // confirm p2
+        TrackerEvent(offsetOfPage(50), 200, isJump: true), // jump away (peek)
+        // Scroll back down to p3 (== confirmed p2 + 1 page): reconnects, and a
+        // dwell confirms it; then keep reading contiguously to p5.
+        TrackerEvent(offsetOfPage(3), t + 10),
+        TrackerEvent(offsetOfPage(4), t + 10),
+        TrackerEvent(offsetOfPage(5), t + 10),
+      ]);
+
+      expect(
+        pageOf(tracker.confirmedOffset),
+        5,
+        reason: 'scrolling back into the confirmed+1 band restores contiguous '
+            'confirmation',
+      );
+    });
   });
 
   group('ReadingTracker monotonic up-only (TC-R7-TRACK-004/005)', () {

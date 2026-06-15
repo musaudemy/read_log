@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart';
@@ -14,11 +13,17 @@ import '../../../../core/utils/failures.dart';
 import '../../../../core/utils/result.dart';
 import '../../../books/domain/book_repository.dart';
 import '../../data/fb2_parse_runner.dart';
+import '../../domain/bookmarks_repository.dart';
+import '../../domain/highlight.dart';
+import '../../domain/reader_action.dart';
 import '../../domain/reader_book.dart';
+import '../../domain/reader_controls_config.dart';
+import '../../domain/reader_controls_store.dart';
 import '../../domain/reader_page_change.dart';
 import '../../domain/reader_repository.dart';
 import '../../domain/reader_settings.dart';
 import '../../domain/reader_settings_store.dart';
+import '../../domain/user_bookmark.dart';
 
 part 'reader_state.dart';
 
@@ -47,7 +52,9 @@ class ReaderCubit extends Cubit<ReaderState> {
   ReaderCubit({
     required ReaderRepository repository,
     required ReaderSettingsStore settingsStore,
+    required ReaderControlsStore controlsStore,
     required BookRepository bookRepository,
+    required BookmarksRepository bookmarksRepository,
     Fb2ParseRunner parseRunner = isolateParseFb2,
     DateTime Function() clock = DateTime.now,
     Duration parseTimeout = const Duration(seconds: 20),
@@ -55,7 +62,9 @@ class ReaderCubit extends Cubit<ReaderState> {
     Duration dwellFloor = kReadingDwellFloor,
   })  : _repository = repository,
         _settingsStore = settingsStore,
+        _controlsStore = controlsStore,
         _bookRepository = bookRepository,
+        _bookmarksRepository = bookmarksRepository,
         _parseRunner = parseRunner,
         _clock = clock,
         _parseTimeout = parseTimeout,
@@ -66,9 +75,22 @@ class ReaderCubit extends Cubit<ReaderState> {
   final ReaderRepository _repository;
   final ReaderSettingsStore _settingsStore;
 
+  /// The **global** reading-controls config seam (Epic A / ADR-A2) — separate
+  /// from the per-book [_settingsStore]. Interface-typed (a concrete import here
+  /// would fail the store-interface grep, TC-A-GREP-002). Drives the volume/tap
+  /// action maps + the brightness dimmer.
+  final ReaderControlsStore _controlsStore;
+
   /// The books write-path interface (AC-R19): the exit-commit calls its
   /// **unchanged** [BookRepository.updateCurrentPage] (the single clamp source).
   final BookRepository _bookRepository;
+
+  /// The bookmarks + highlights persistence seam (Epic C / ADR-C2/C3) —
+  /// interface-typed (a concrete import here would fail the bookmarks-interface
+  /// grep, TC-C-GREP-003). It writes ONLY the bookmarks/highlights tables, never
+  /// `Books.bookmarkOffset`/`confirmedOffset` (AC-C7): creating/deleting/jumping a
+  /// bookmark or highlight can never disturb resume/progress.
+  final BookmarksRepository _bookmarksRepository;
   final Fb2ParseRunner _parseRunner;
 
   /// The injected "now" seam — drives the bookmark-persist throttle so tests
@@ -87,7 +109,46 @@ class ReaderCubit extends Cubit<ReaderState> {
   /// The stream of [ReaderPageChange]s (AC-R13). Subscribe here.
   Stream<ReaderPageChange> get pageChanges => _pageChanges.stream;
 
+  /// **Jump requests** (char offsets) the *view* must scroll to — the imperative
+  /// half of [jumpToOffset] / [goToPage] (R-B). [jumpToOffset] updates the logical
+  /// position (bookmark-only, `isJump`) AND emits the target offset here so the
+  /// page can run the actual `itemScrollController.scrollTo(index:…)` (TOC tap —
+  /// AC-2D; go-to-page — Task 5). Broadcast (the page may subscribe + tests may
+  /// observe); closed in [close]. The page guards the scroll with its
+  /// `_programmaticJump` flag so the landing never advances confirmed progress.
+  final StreamController<int> _jumpRequests = StreamController<int>.broadcast();
+
+  /// The stream of jump-target char offsets (AC-2D / R-B). Subscribe here.
+  Stream<int> get jumpRequests => _jumpRequests.stream;
+
   StreamSubscription<ReaderSettings>? _settingsSub;
+
+  /// The live global controls subscription (mirrors [_settingsSub]): re-emits the
+  /// loaded state whenever the config row changes (e.g. a brightness step or a
+  /// tap-map edit from the settings sheet). Cancelled + re-subscribed per [open].
+  StreamSubscription<ReaderControlsConfig>? _controlsSub;
+
+  /// The live bookmarks subscription (Epic C / S1): re-emits the loaded state
+  /// whenever this book's bookmark list changes (an add/delete drives the sheet
+  /// + the create-bookmark affordance live). Cancelled + re-subscribed per [open]
+  /// (mirrors [_settingsSub]/[_controlsSub]).
+  StreamSubscription<List<UserBookmark>>? _bookmarksSub;
+
+  /// The live highlights subscription (Epic C / S1): re-emits the loaded state
+  /// whenever this book's highlight list changes. The latest list also drives the
+  /// derived [lastUsedColorId]. Cancelled + re-subscribed per [open].
+  StreamSubscription<List<Highlight>>? _highlightsSub;
+
+  /// The latest controls config seen on [_controlsSub] — the seed for [open]'s
+  /// [ReaderLoaded.controls] (so a re-open before the first watch tick still has
+  /// a non-null config) and the base for the brightness-step write-through.
+  /// Defaults until the first emission.
+  ReaderControlsConfig _controls = ReaderControlsConfig.defaults();
+
+  /// The latest highlight list seen on [_highlightsSub] — backs the derived
+  /// [lastUsedColorId] (the most-recent highlight's color). Empty until the first
+  /// emission; reset per [open] so a second book never inherits the first's.
+  List<Highlight> _highlights = const [];
 
   /// The pure dwell/monotonic-progress tracker — created on [open] seeded from
   /// the book's persisted confirmed/bookmark offsets. `null` until loaded.
@@ -96,6 +157,27 @@ class ReaderCubit extends Cubit<ReaderState> {
   /// Whether the exit-commit has already run for this session — so a back +
   /// background race commits **exactly once** (TC-R7-EXIT-005).
   bool _committed = false;
+
+  /// The bookmark offset the session was **seeded** with on [open] (the
+  /// persisted resume position). The bare-open dialog guard (R-C / AC-2E)
+  /// compares against this: programmatic restore lands the bookmark back at the
+  /// seed (no advance), so it can't, by itself, arm the Save/Keep dialog.
+  int _seededBookmarkOffset = 0;
+
+  /// Whether the bookmark advanced **above [_seededBookmarkOffset] by a real
+  /// user action this session** (R-C / AC-2E + BUG D part 1). Armed in
+  /// [_updatePosition] when the position moves strictly past the seed — by a
+  /// normal scroll OR by a **deliberate forward jump** (go-to-page /
+  /// bookmark/highlight jump), both of which are real skim-ahead interactions.
+  /// The seeded programmatic restore lands AT the seed (not past it) and a
+  /// backward jump lands below it, so neither arms this. [exitNeedsDialog]
+  /// requires this so an open→back with no forward advance shows NO dialog even
+  /// when the persisted bookmark > confirmed.
+  bool _bookmarkAdvancedByUser = false;
+
+  /// The book's prior persisted `currentPage` at [open] — input to the R-D
+  /// commit tripwire only (regression insurance; not part of any commit math).
+  int _priorCurrentPage = 0;
 
   int? _bookId;
 
@@ -189,6 +271,31 @@ class ReaderCubit extends Cubit<ReaderState> {
     // Seed the pure tracker from the persisted positions so re-reading earlier
     // pages can never lower confirmed progress (monotonic up-only — AC-R11).
     _committed = false;
+    // Clear the prior book's highlight cache (the lastUsedColorId seed) until
+    // this book's watch stream ticks — a fresh open must not inherit it.
+    _highlights = const [];
+    // R-C / AC-2E: remember the seeded bookmark + arm the "user advanced it"
+    // flag false, so a bare open→back (or a programmatic restore back to the
+    // seed) can't trip the Save/Keep dialog. R-D: remember the page the book
+    // already sits on (its restored bookmark page) for the commit tripwire.
+    _seededBookmarkOffset = book.bookmarkOffset;
+    _bookmarkAdvancedByUser = false;
+    // The page the book already sits on, derived with the SAME C3 tail rule the
+    // commit uses (a finished-at-`totalChars` book → `totalPages`, not the
+    // `pageForOffset` clamp at `totalPages-1`). Without the tail rule, re-opening
+    // a *finished* book and exiting would commit `totalPages` while this prior
+    // stayed `totalPages-1`, falsely tripping the R-D tripwire on a legitimate
+    // monotonic re-read (AC-R11 — reader_exit_integration "re-reading earlier
+    // pages adds 0").
+    _priorCurrentPage = SyntheticPages.isFinishedAtOffset(
+      book.confirmedOffset,
+      totalChars: book.totalChars,
+    )
+        ? totalPages
+        : SyntheticPages.pageForOffset(
+            book.confirmedOffset,
+            totalChars: book.totalChars,
+          );
     _tracker = ReadingTracker(
       initialConfirmedOffset: book.confirmedOffset,
       initialBookmarkOffset: book.bookmarkOffset,
@@ -200,6 +307,7 @@ class ReaderCubit extends Cubit<ReaderState> {
         book: book,
         document: document,
         settings: settings,
+        controls: _controls,
         currentCharOffset: restoreOffset,
         currentPage: SyntheticPages.pageForOffset(
           restoreOffset,
@@ -219,6 +327,35 @@ class ReaderCubit extends Cubit<ReaderState> {
         emit(current.copyWith(settings: s));
       }
     });
+
+    // Live global controls (Epic A): the FIRST emission lazily materialises +
+    // yields the default row; later emissions reflect a brightness step / tap-map
+    // edit. Keep the latest config (the brightness-step base + the next-open seed)
+    // and re-emit the loaded state so the scrim/maps update with no extra plumbing.
+    await _controlsSub?.cancel();
+    _controlsSub = _controlsStore.watch().listen((c) {
+      _controls = c;
+      final current = state;
+      if (current is ReaderLoaded) {
+        emit(current.copyWith(controls: c));
+      }
+    });
+
+    // Live bookmarks + highlights (Epic C / S1): re-emit the loaded state on
+    // every add/delete so the sheet + bar reflect the change with no re-open.
+    // Cancelled + re-subscribed per open (no stacking when a second book opens).
+    await _bookmarksSub?.cancel();
+    _bookmarksSub = _bookmarksRepository.watchBookmarks(bookId).listen((list) {
+      final current = state;
+      if (current is ReaderLoaded) emit(current.copyWith(bookmarks: list));
+    });
+    await _highlightsSub?.cancel();
+    _highlightsSub =
+        _bookmarksRepository.watchHighlights(bookId).listen((list) {
+      _highlights = list;
+      final current = state;
+      if (current is ReaderLoaded) emit(current.copyWith(highlights: list));
+    });
   }
 
   void _emitParseFailed() => emit(
@@ -237,14 +374,35 @@ class ReaderCubit extends Cubit<ReaderState> {
       _updatePosition(charOffset, isJump: false);
 
   /// Jumps the reading position to [charOffset] (a TOC/go-to **navigation**):
-  /// updates the page, persists the bookmark, and emits a **jump**
+  /// updates the logical page, persists the bookmark, emits a **jump**
   /// [ReaderPageChange] so r7 moves the bookmark only — never confirmed
-  /// progress (AC-R13).
-  void jumpToOffset(int charOffset) =>
-      _updatePosition(charOffset, isJump: true, forceBookmark: true);
+  /// progress (AC-R13/2B) — AND emits the target on [jumpRequests] so the view
+  /// actually scrolls the canvas there (AC-2D). The clamp mirrors the page math.
+  void jumpToOffset(int charOffset) {
+    final current = state;
+    final clamped = charOffset < 0 ? 0 : charOffset;
+    _updatePosition(clamped, isJump: true, forceBookmark: true);
+    // Drive the view's imperative scroll only while loaded (the page is mounted
+    // and subscribed). The landing is recorded above as a jump, so the page's
+    // `_programmaticJump` guard suppresses the resulting position report (R-B).
+    if (current is ReaderLoaded) _jumpRequests.add(clamped);
+  }
 
-  /// Convenience for the TOC sheet: jump to a [TocEntry]'s char offset.
-  void jumpToToc(TocEntry entry) => jumpToOffset(entry.charOffset);
+  /// Jumps to a 0-based synthetic [zeroBasedPage] (the settings "Go to page" —
+  /// Task 5 / AC-5): clamps to `[0, totalPages-1]`, resolves the page's start
+  /// offset via [SyntheticPages.offsetForPage], then takes the **jump** path
+  /// ([jumpToOffset]) — bookmark-only, emits a [jumpRequests], never advances
+  /// confirmed progress (so jumping to the last page can't auto-finish — the
+  /// C3 tail rule only fires for a *confirmed* offset, not a jump landing).
+  void goToPage(int zeroBasedPage) {
+    final current = state;
+    if (current is! ReaderLoaded) return;
+    final lastPage = current.totalPages - 1;
+    final page = zeroBasedPage < 0
+        ? 0
+        : (zeroBasedPage > lastPage ? lastPage : zeroBasedPage);
+    jumpToOffset(SyntheticPages.offsetForPage(page));
+  }
 
   void _updatePosition(
     int charOffset, {
@@ -262,6 +420,23 @@ class ReaderCubit extends Cubit<ReaderState> {
 
     if (clamped != current.currentCharOffset || page != current.currentPage) {
       emit(current.copyWith(currentCharOffset: clamped, currentPage: page));
+    }
+
+    // R-C / AC-2E + BUG D part 1: a real user advance that pushes the bookmark
+    // ABOVE the seeded resume position arms the bare-open Save/Keep dialog —
+    // whether by a normal SCROLL or by a DELIBERATE forward JUMP (go-to-page /
+    // a bookmark/highlight jump). A deliberate jump past read content IS a real
+    // interaction that skimmed ahead, so it must offer Save/Keep on exit rather
+    // than silently committing (the BUG D part-1 defect was gating this on
+    // `!isJump`, so a forward jump never armed the dialog).
+    //
+    // The seeded programmatic RESTORE on open lands the bookmark back AT the
+    // seed (`clamped == _seededBookmarkOffset`, not strictly greater), so it
+    // still does NOT arm — preserving AC-2E (a bare open→back shows no dialog).
+    // A jump to at/below the seed (a backward navigation) is likewise not an
+    // advance, so it does not arm.
+    if (clamped > _seededBookmarkOffset) {
+      _bookmarkAdvancedByUser = true;
     }
 
     // Feed the pure tracker: a normal scroll is a confirm candidate; a jump
@@ -315,21 +490,42 @@ class ReaderCubit extends Cubit<ReaderState> {
   Future<void> setFontSizeStep(ReadingFontSizeStep step) =>
       _mutate((s) => s.copyWith(fontSizeStep: step));
 
-  /// Sets an explicit family (the settings-sheet segmented control).
-  Future<void> setFontFamily(ReadingFontFamily family) =>
-      _mutate((s) => s.copyWith(fontFamily: family));
-
-  /// Flips serif↔sans and flashes the transient confirmation label
-  /// (design-spec B.3 #4).
-  Future<void> toggleFamily() async {
-    await _mutate((s) => s.toggleFamily());
-    _flashFamilyLabel();
+  /// Sets an explicit family (the settings-sheet segmented control). Flashes the
+  /// transient serif/sans confirmation label (re-homed onto the single top bar
+  /// in Epic A / A5) when the family actually changes, so the family control —
+  /// which now lives only in the settings sheet — still drives the flash.
+  Future<void> setFontFamily(ReadingFontFamily family) async {
+    final current = state;
+    final changed =
+        current is ReaderLoaded && current.settings.fontFamily != family;
+    await _mutate((s) => s.copyWith(fontFamily: family));
+    if (changed) _flashFamilyLabel();
   }
 
-  /// Flips the orientation lock (the actual `SystemChrome` apply is the page's;
-  /// the cubit owns the persisted setting — design-spec B.3 #6).
-  Future<void> toggleOrientationLock() =>
-      _mutate((s) => s.toggleOrientationLock());
+  /// Sets the forced screen orientation (the settings-sheet 3-way control). The
+  /// actual `SystemChrome.setPreferredOrientations` apply is the page's; the
+  /// cubit owns the **persisted per-book** setting (reader-fixes Task 7 / AC-7A).
+  Future<void> setOrientation(ReaderOrientation orientation) =>
+      _mutate((s) => s.withOrientation(orientation));
+
+  /// Sets the reading side margin (the settings-sheet 4-way control —
+  /// reader-polish-2 AC-P3). Live + persisted **per-book** via [_mutate] (the
+  /// page reads `settings.readingMargin` for the body's horizontal padding,
+  /// none→0 by default — AC-P4).
+  Future<void> setMargin(ReadingMargin margin) =>
+      _mutate((s) => s.withMargin(margin));
+
+  /// Sets the body **font weight** (the settings-panel 4-way control —
+  /// reader-display-2). Live + persisted **per-book** via [_mutate]; the node
+  /// view reads `settings.fontWeight` as the body base weight.
+  Future<void> setFontWeight(ReadingFontWeight weight) =>
+      _mutate((s) => s.withFontWeight(weight));
+
+  /// Sets the body **line spacing** (the settings-panel 4-way control —
+  /// reader-display-2). Live + persisted **per-book** via [_mutate]; the node
+  /// view reads `settings.lineSpacing` as the body line-height.
+  Future<void> setLineSpacing(ReadingLineSpacing spacing) =>
+      _mutate((s) => s.withLineSpacing(spacing));
 
   /// Writes the current per-book selection as the **global default** for new
   /// books (design-spec B.4 "Use as default for new books"). Does not change the
@@ -383,6 +579,222 @@ class ReaderCubit extends Cubit<ReaderState> {
     }
   }
 
+  // ---- Brightness (global config — Epic A / A0c / A4) -----------------------
+
+  /// One notch of the in-app brightness dimmer (Epic A / A4). A single home for
+  /// the step magnitude so the up/down steps are symmetric.
+  static const double kBrightnessStep = 0.15;
+
+  /// Steps the global brightness **up** one [kBrightnessStep] notch (toward
+  /// `1.0` = no dim), clamped by the config (≤ [ReaderControlsConfig.brightnessMax])
+  /// and persisted through the controls store; the `watch()` re-emit updates the
+  /// scrim. No-op until loaded. Global (not per-book) by design (ADR-A2).
+  Future<void> stepBrightnessUp() => _stepBrightness(kBrightnessStep);
+
+  /// Steps the global brightness **down** one [kBrightnessStep] notch (toward the
+  /// [ReaderControlsConfig.brightnessMin] floor); the config clamps so it never
+  /// dips below 0.15 (anti-lock-out — AC-A4). Persisted; `watch()` re-emits.
+  Future<void> stepBrightnessDown() => _stepBrightness(-kBrightnessStep);
+
+  /// Sets the global brightness to [value] directly (the settings-sheet slider).
+  /// The config clamps to `[0.15, 1.0]`; the watch re-emit updates the scrim. A
+  /// no-op when the (clamped) value is unchanged. Global, not per-book (ADR-A2).
+  Future<void> setBrightness(double value) async {
+    final next = _controls.copyWith(brightness: value);
+    if (next.brightness == _controls.brightness) return;
+    await _controlsStore.save(next);
+  }
+
+  /// Applies a signed brightness [delta] to the current config and saves it. The
+  /// floor/ceiling live in [ReaderControlsConfig] (the single clamp home), so a
+  /// repeated step at the boundary is an idempotent no-op write. The watch stream
+  /// re-confirms the new config (which updates the scrim live).
+  Future<void> _stepBrightness(double delta) async =>
+      setBrightness(_controls.brightness + delta);
+
+  // ---- Volume keys (global config — Epic A / A1) ----------------------------
+
+  /// Sets the volume-keys master switch (Epic A / A1) and persists it through the
+  /// controls store; the `watch()` re-emit updates [ReaderLoaded.controls] so the
+  /// volume-key handler reads the live value. A no-op when unchanged. Global, not
+  /// per-book (ADR-A2) — mirrors [setBrightness].
+  Future<void> setVolumeKeysEnabled(bool enabled) async {
+    if (enabled == _controls.volumeKeysEnabled) return;
+    await _controlsStore.save(_controls.copyWith(volumeKeysEnabled: enabled));
+  }
+
+  /// Sets the action volume-**up** runs (Epic A / A1) and persists it. The watch
+  /// re-emit makes the volume-key handler dispatch the new action. A no-op when
+  /// unchanged. Global (ADR-A2).
+  Future<void> setVolumeUpAction(ReaderAction action) async {
+    if (action == _controls.volumeUpAction) return;
+    await _controlsStore.save(_controls.copyWith(volumeUpAction: action));
+  }
+
+  /// Sets the action volume-**down** runs (Epic A / A1) and persists it. The
+  /// watch re-emit makes the volume-key handler dispatch the new action. A no-op
+  /// when unchanged. Global (ADR-A2).
+  Future<void> setVolumeDownAction(ReaderAction action) async {
+    if (action == _controls.volumeDownAction) return;
+    await _controlsStore.save(_controls.copyWith(volumeDownAction: action));
+  }
+
+  // ---- Tap zones (global config — Epic A / A2) ------------------------------
+
+  /// Persists the tap-zone action maps (Epic A / A2 / AC-A2a) — the tap-zone
+  /// editor's **Done**. Writes the two row-major lists through the controls
+  /// store (global, not per-book — ADR-A2); the `watch()` re-emit makes the
+  /// runtime tap dispatch pick up the new maps live. A no-op when unchanged.
+  ///
+  /// Both lists must already be length `cols * rows` for the current grid (the
+  /// editor builds them off [ReaderControlsConfig.defaults] / a [copyWith], so
+  /// this is guaranteed) — asserted in debug so a mis-sized map can never be
+  /// persisted (which would mis-index every cell at runtime). Mirrors the
+  /// brightness/volume write-through.
+  Future<void> setTapMaps(
+    List<ReaderAction> single,
+    List<ReaderAction> double,
+  ) async {
+    final expected = _controls.cellCount;
+    assert(
+      single.length == expected && double.length == expected,
+      'setTapMaps: both maps must be length $expected (cols*rows) for the '
+      'current grid — got single=${single.length}, double=${double.length}.',
+    );
+    if (single.length != expected || double.length != expected) return;
+    final next = _controls.copyWith(
+      tapSingleActions: single,
+      tapDoubleActions: double,
+    );
+    if (next == _controls) return;
+    await _controlsStore.save(next);
+  }
+
+  // ---- Text selection (opt-in transient mode — Task 1 / AC-1B/1C) -----------
+
+  /// Enters the opt-in **text-selection mode** (AC-1B): the canvas wraps its
+  /// `Text.rich` body in a `SelectionArea` (so a drag selects + copy works) and
+  /// the tap-to-reveal canvas tap is disabled. Also hides the overlay (the
+  /// action is invoked from it). Transient — never persisted.
+  void enterSelectionMode() {
+    final current = state;
+    if (current is! ReaderLoaded || current.selectionMode) return;
+    emit(current.copyWith(selectionMode: true, overlayVisible: false));
+  }
+
+  /// Exits text-selection mode (AC-1C) — system/gesture back calls this *instead*
+  /// of running the exit-commit while the mode is active, returning the reader to
+  /// normal reading (the back does NOT pop the reader; see `reader_page.dart`).
+  void exitSelectionMode() {
+    final current = state;
+    if (current is! ReaderLoaded || !current.selectionMode) return;
+    emit(current.copyWith(selectionMode: false));
+  }
+
+  // ---- Bookmarks + highlights (Epic C / S1) ---------------------------------
+  //
+  // CONTRACT (AC-C7): NONE of these touch `Books.bookmarkOffset` /
+  // `confirmedOffset` / `updateCurrentPage` / `ProgressEngine`. They write only
+  // the bookmarks/highlights tables (via `_bookmarksRepository`); a jump reuses
+  // the existing `jumpToOffset` seam (`isJump: true`, the `_programmaticJump`
+  // guard on the page) so a bookmark/highlight jump can NEVER advance confirmed
+  // progress. Epic C adds no new progress math.
+
+  /// The longest a selection snippet is kept as a bookmark/label before being
+  /// elided. Keeps a long selection from making an unwieldy sheet label.
+  static const int _kSnippetLabelMax = 60;
+
+  /// Bookmarks the **current page** (AC-C1): inserts a bookmark at the current
+  /// furthest-visible char offset, auto-labelled `"Page N"` (1-based — the same
+  /// number shown in the page badge, `currentPage + 1`). No-op until loaded.
+  Future<void> bookmarkCurrentPage() async {
+    final bookId = _bookId;
+    final current = state;
+    if (bookId == null || current is! ReaderLoaded) return;
+    await _bookmarksRepository.addBookmark(
+      bookId,
+      current.currentCharOffset,
+      'Page ${current.currentPage + 1}',
+      _clock(),
+    );
+  }
+
+  /// Bookmarks a **selection** (AC-C3): inserts a bookmark at the selection
+  /// **start** [charOffset], auto-labelled with the trimmed [snippet]. A blank
+  /// snippet (an empty/collapsed selection) is a no-op so the bar's guard and the
+  /// cubit agree (TC-C-CUBIT-005). No-op until loaded.
+  Future<void> bookmarkSelection(int charOffset, String snippet) async {
+    final bookId = _bookId;
+    final current = state;
+    if (bookId == null || current is! ReaderLoaded) return;
+    final label = _snippetLabel(snippet);
+    if (label.isEmpty) return;
+    await _bookmarksRepository.addBookmark(bookId, charOffset, label, _clock());
+  }
+
+  /// Adds a **highlight** over `[start, end)` with palette [colorId] and the
+  /// highlighted [snippet] (AC-C2). A collapsed/empty range (`start >= end`) is a
+  /// no-op (TC-C-CUBIT-005). No-op until loaded.
+  Future<void> addHighlight(
+    int start,
+    int end,
+    int colorId,
+    String snippet,
+  ) async {
+    final bookId = _bookId;
+    final current = state;
+    if (bookId == null || current is! ReaderLoaded) return;
+    if (start >= end) return;
+    await _bookmarksRepository.addHighlight(
+      bookId,
+      start,
+      end,
+      colorId,
+      snippet,
+      _clock(),
+    );
+  }
+
+  /// Deletes the bookmark with [id] (AC-C6) — the live watch re-emit drops it.
+  Future<void> deleteBookmark(int id) =>
+      _bookmarksRepository.deleteBookmark(id);
+
+  /// Deletes the highlight with [id] (AC-C6).
+  Future<void> deleteHighlight(int id) =>
+      _bookmarksRepository.deleteHighlight(id);
+
+  /// Jumps to [bookmark]'s offset (AC-C1/C3) — reuses the [jumpToOffset] seam, so
+  /// it is bookmark-only navigation that NEVER advances confirmed progress
+  /// (identical semantics to a TOC jump; AC-C7).
+  void jumpToBookmark(UserBookmark bookmark) =>
+      jumpToOffset(bookmark.charOffset);
+
+  /// Jumps to [highlight]'s **start** offset (AC-C6) — reuses [jumpToOffset]
+  /// (navigation only, never confirms).
+  void jumpToHighlight(Highlight highlight) =>
+      jumpToOffset(highlight.startOffset);
+
+  /// The **last-used highlight color** (ADR-C4): the [Highlight.colorId] of the
+  /// most-recently-created highlight (max `createdAt`), or [kDefaultHighlightColorId]
+  /// (yellow) when there is none. **Derived** from the live list — there is NO
+  /// persisted column for it. The bar's "tap = last-used color" reads this.
+  int get lastUsedColorId {
+    if (_highlights.isEmpty) return kDefaultHighlightColorId;
+    var latest = _highlights.first;
+    for (final h in _highlights.skip(1)) {
+      if (h.createdAt.isAfter(latest.createdAt)) latest = h;
+    }
+    return latest.colorId;
+  }
+
+  /// Trims a selection [snippet] to a single-line label capped at
+  /// [_kSnippetLabelMax] chars (with an ellipsis), for a bookmark auto-label.
+  String _snippetLabel(String snippet) {
+    final collapsed = snippet.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (collapsed.length <= _kSnippetLabelMax) return collapsed;
+    return '${collapsed.substring(0, _kSnippetLabelMax).trimRight()}…';
+  }
+
   // ---- Exit-commit / background (sp-r7) -------------------------------------
 
   /// The current furthest **confirmed** char offset (the monotonic read
@@ -403,7 +815,14 @@ class ReaderCubit extends Cubit<ReaderState> {
   /// skimmed *ahead* of confirmed progress (bookmark page > confirmed page) and
   /// stopped (AC-R14 / design-spec D.2). Call [prepareExit] first so the
   /// tracker's final dwell is settled. When `false`, the exit commits silently.
-  bool get exitNeedsDialog => bookmarkPage > confirmedPage;
+  ///
+  /// **R-C / AC-2E:** it ALSO requires that the bookmark advanced past the seed
+  /// **by a real user scroll this session** ([_bookmarkAdvancedByUser]). The
+  /// persisted `bookmark > confirmed` at open (a normal resume) or a
+  /// programmatic restore/jump must NOT, on its own, nag — only an actual
+  /// skim-ahead does. So open→back with no scrolling shows no dialog.
+  bool get exitNeedsDialog =>
+      _bookmarkAdvancedByUser && bookmarkPage > confirmedPage;
 
   int _pageForOffset(int offset) {
     final current = state;
@@ -465,6 +884,27 @@ class ReaderCubit extends Cubit<ReaderState> {
             ? current.totalPages
             : SyntheticPages.pageForOffset(offset, totalChars: totalChars);
 
+    // R-D tripwire (regression insurance — this is the exact path that ate user
+    // progress): the committed page leapt ABOVE the book's prior page WITHOUT a
+    // real confirmed advance this session. A `save:true` (Save) commit legitimately
+    // jumps to the skimmed bookmark, so it is excluded; a `save:false` (Keep)
+    // commit must never exceed the prior page unless the tracker actually confirmed
+    // forward. Cheap, debug-only — it must NEVER trip in the corrupt-regression
+    // tests (TC-NAV-CORRUPT-*).
+    final confirmedAdvanced = confirmedOffset > current.book.confirmedOffset;
+    if (!save && page > _priorCurrentPage && !confirmedAdvanced) {
+      assert(
+        false,
+        'ReaderCubit.commitOnExit tripwire: committed page $page exceeds prior '
+        'currentPage $_priorCurrentPage with no confirmed advance this session '
+        '(bookId=$bookId). This is the navigation-corruption regression (AC-2A).',
+      );
+      debugPrint(
+        'ReaderCubit.commitOnExit WARNING: page $page > prior $_priorCurrentPage '
+        'with no confirmed advance (bookId=$bookId) — suspected nav corruption.',
+      );
+    }
+
     // Persist the confirmed offset alongside the engine write (the next session
     // restores it so progress stays monotonic — AC-R11). Best-effort: a bookmark
     // /confirmed write failure must not block the page commit.
@@ -492,6 +932,9 @@ class ReaderCubit extends Cubit<ReaderState> {
     if (result.isSuccess) {
       _tracker = ReadingTracker(dwellFloor: _dwellFloor);
       _lastPersistedOffset = 0;
+      _seededBookmarkOffset = 0;
+      _bookmarkAdvancedByUser = false;
+      _priorCurrentPage = 0;
       _committed = true; // nothing left to commit — it's back at baseline.
     }
     return result;
@@ -529,7 +972,17 @@ class ReaderCubit extends Cubit<ReaderState> {
     final sub = _settingsSub;
     if (sub != null) unawaited(sub.cancel());
     _settingsSub = null;
+    final controlsSub = _controlsSub;
+    if (controlsSub != null) unawaited(controlsSub.cancel());
+    _controlsSub = null;
+    final bookmarksSub = _bookmarksSub;
+    if (bookmarksSub != null) unawaited(bookmarksSub.cancel());
+    _bookmarksSub = null;
+    final highlightsSub = _highlightsSub;
+    if (highlightsSub != null) unawaited(highlightsSub.cancel());
+    _highlightsSub = null;
     unawaited(_pageChanges.close());
+    unawaited(_jumpRequests.close());
     return super.close();
   }
 }

@@ -16,6 +16,7 @@ import '../../domain/book_repository.dart';
 import '../cubit/bookshelf_cubit.dart';
 import '../cubit/import_cubit.dart';
 import '../widgets/book_cover_card.dart';
+import '../widgets/book_quick_actions_sheet.dart';
 import '../widgets/missing_metadata_sheet.dart';
 
 /// The Books tab: the 3-shelf cover-card **library** (design-spec Part A /
@@ -62,8 +63,17 @@ class BookshelfView extends StatefulWidget {
 class _BookshelfViewState extends State<BookshelfView> {
   Shelf _shelf = Shelf.reading;
 
-  void _openReader(BuildContext context, Book book) =>
-      context.push('/reader/${book.id}');
+  /// Opens [book] in the reader. reader-polish-4 Fix A / AC-R1/R2: the bookshelf
+  /// does NOT touch the system UI here — it just navigates. (polish-3 applied
+  /// immersive *before* the push, which only moved the "bump" onto the bookshelf
+  /// — the bars collapsed here, before navigating; reverted.) Hiding the bars is
+  /// now deferred to the reader itself, which applies immersive only AFTER its
+  /// open transition completes (`_ReaderScreenState._applyImmersiveOnce`), so the
+  /// bars stay visible — no jump — through the slide-in. The reader's `dispose`
+  /// restores `edgeToEdge`, so backing out returns the app to normal UI.
+  void _openReader(BuildContext context, Book book) {
+    context.push('/reader/${book.id}');
+  }
 
   void _openDetail(BuildContext context, Book book) =>
       context.push('/book/${book.id}');
@@ -334,6 +344,15 @@ class _CoverCardLoader extends StatelessWidget {
               onTap();
             }
           },
+          // Long-press → quick-actions menu (AC-6A). This context sits under the
+          // BookshelfCubit provider (same as the missing-file dialog's
+          // deleteBook) and stays mounted while the menu/follow-ups are open, so
+          // it is the safe host for the confirm dialogs + edit sheets.
+          onLongPress: () => showBookQuickActions(
+            context,
+            book,
+            context.read<BookshelfCubit>(),
+          ),
         );
       },
     );

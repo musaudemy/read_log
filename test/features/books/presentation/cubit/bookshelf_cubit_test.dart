@@ -9,6 +9,8 @@
 // ignore_for_file: require_trailing_commas — the bloc_test isA().having() matcher
 // chains conflict with this project's short-style `dart format` (it repacks them
 // without the trailing comma the lint wants); format owns this file's layout.
+import 'dart:async';
+
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -163,5 +165,75 @@ void main() {
       act: (cubit) => cubit.deleteBook(7),
       verify: (_) => verify(() => repo.deleteBook(7)).called(1),
     );
+  });
+
+  // ---- Quick-action delegations (Task 6 — AC-6A/6B/6C) ----------------------
+  group('BookshelfCubit — quick-action delegations', () {
+    // A fixed clock so markFinished's `now` is asserted exactly.
+    final fixedNow = DateTime(2026, 6, 8, 10);
+
+    blocTest<BookshelfCubit, BookshelfState>(
+      'resetProgress delegates to repo.resetReadingProgress',
+      build: () {
+        when(repo.watchAllBooks)
+            .thenAnswer((_) => Stream.value(const <Book>[]));
+        when(() => repo.resetReadingProgress(any()))
+            .thenAnswer((_) async => const Result.success(null));
+        return BookshelfCubit(repo, clock: () => fixedNow);
+      },
+      act: (cubit) => cubit.resetProgress(7),
+      verify: (_) => verify(() => repo.resetReadingProgress(7)).called(1),
+    );
+
+    blocTest<BookshelfCubit, BookshelfState>(
+      'TC-MARKFIN-CUBIT-001: markFinished delegates with the injected now',
+      build: () {
+        when(repo.watchAllBooks)
+            .thenAnswer((_) => Stream.value(const <Book>[]));
+        when(() => repo.markFinished(any(), now: any(named: 'now')))
+            .thenAnswer((_) async => const Result.success(null));
+        return BookshelfCubit(repo, clock: () => fixedNow);
+      },
+      act: (cubit) => cubit.markFinished(7),
+      verify: (_) =>
+          verify(() => repo.markFinished(7, now: fixedNow)).called(1),
+    );
+
+    test(
+        'TC-EDITMETA-CUBIT-001: updateMetadata delegates the provided fields; '
+        'library reflects the edit live via watchAllBooks', () async {
+      // A test-owned controller standing in for the reactive DB watch.
+      final controller = StreamController<List<Book>>();
+      addTearDown(controller.close);
+      when(repo.watchAllBooks).thenAnswer((_) => controller.stream);
+      when(
+        () => repo.updateMetadata(
+          any(),
+          title: any(named: 'title'),
+          author: any(named: 'author'),
+          seriesName: any(named: 'seriesName'),
+          seriesIndex: any(named: 'seriesIndex'),
+        ),
+      ).thenAnswer((_) async => const Result.success(null));
+
+      final cubit = BookshelfCubit(repo, clock: () => fixedNow);
+      addTearDown(cubit.close);
+
+      // Pre-edit snapshot (book id 2 titled 'Old' on the Reading shelf).
+      controller.add([reading.copyWith(title: 'Old')]);
+      await pumpEventQueue();
+      final pre = cubit.state as BookshelfLoaded;
+      expect(pre.reading.single.title, 'Old');
+
+      // Edit → delegates only the provided field.
+      await cubit.updateMetadata(7, title: 'New');
+      verify(() => repo.updateMetadata(7, title: 'New')).called(1);
+
+      // The reactive re-emit a real DB watch would deliver post-write.
+      controller.add([reading.copyWith(title: 'New')]);
+      await pumpEventQueue();
+      final post = cubit.state as BookshelfLoaded;
+      expect(post.reading.single.title, 'New'); // live reflection
+    });
   });
 }

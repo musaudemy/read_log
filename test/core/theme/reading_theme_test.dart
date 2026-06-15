@@ -107,9 +107,53 @@ void main() {
         role: ReadingTextRole.body,
       );
       expect(body.fontSize, 19);
-      expect(body.height, 1.55);
+      // reader-display-2 (v7): the body line-height is the line-spacing knob's
+      // resolved multiplier (default `normal` = 1.45) — it OVERRIDES the per-step
+      // `bodySizeSteps` height. The per-step height constants still exist (tested
+      // above) but the body role no longer reads them directly.
+      expect(
+        body.height,
+        ReadingTokens.lineHeightFor(ReadingLineSpacing.normal),
+      );
+      expect(body.height, 1.45);
+      // The default base weight is regular (w400) — unchanged from pre-v7.
+      expect(body.fontWeight, FontWeight.w400);
       expect(body.fontFamily, ReadingTokens.serifFamily);
       expect(body.color, isNull, reason: 'color is applied by the canvas');
+    });
+
+    // reader-display-2: the body weight + line-spacing knobs drive the resolved
+    // style; strong derives a still-bolder weight from the base.
+    test('fontWeight + lineSpacing knobs drive the body style', () {
+      final body = ReadingTextStyles.resolve(
+        family: ReadingFontFamily.serif,
+        step: ReadingFontSizeStep.md,
+        role: ReadingTextRole.body,
+        fontWeight: ReadingFontWeight.medium,
+        lineSpacing: ReadingLineSpacing.relaxed,
+      );
+      expect(body.fontWeight, FontWeight.w500); // medium base
+      expect(body.height, 1.7); // relaxed leading
+
+      // Strong over a light base stays bold (>= w700) and bolder than the base.
+      final strongLight = ReadingTextStyles.resolve(
+        family: ReadingFontFamily.serif,
+        step: ReadingFontSizeStep.md,
+        role: ReadingTextRole.strong,
+        fontWeight: ReadingFontWeight.light,
+      );
+      expect(strongLight.fontWeight, FontWeight.w700);
+      // Headings keep their OWN w700 weight regardless of the body weight knob.
+      final title = ReadingTextStyles.resolve(
+        family: ReadingFontFamily.serif,
+        step: ReadingFontSizeStep.md,
+        role: ReadingTextRole.title,
+        fontWeight: ReadingFontWeight.light,
+        lineSpacing: ReadingLineSpacing.loose,
+      );
+      expect(title.fontWeight, FontWeight.w700);
+      // Structural — the title keeps its own height, not the line-spacing knob.
+      expect(title.height, ReadingTokens.titleHeight);
     });
 
     test('title scales the body size by titleScale, bold, serif-led', () {

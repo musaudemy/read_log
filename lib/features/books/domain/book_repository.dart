@@ -114,6 +114,33 @@ abstract interface class BookRepository {
   /// sp-r7.
   Future<Result<void>> resetReadingProgress(int bookId);
 
+  /// Flags a book **finished** from a quick action (AC-6B / decision 4), inside
+  /// **one** transaction (mirroring [resetReadingProgress]'s shape):
+  /// `currentPage = totalPages`, `finishedAt = finishedAt ?? now` (idempotent —
+  /// a 2nd call keeps the original instant), and `confirmedOffset =
+  /// bookmarkOffset = totalChars`.
+  ///
+  /// It writes **no** `ReadingEntries` row, so finishing a book does **not**
+  /// credit the remaining pages to today's total / streak / habits (AC-6D /
+  /// R-G) — it is purely a state flip. There is no clamp / delta / recompute
+  /// math (AC-NF5 untouched). [now] stamps the finish instant deterministically.
+  /// Any failure rolls the transaction back and is returned as a typed
+  /// [Failure]; a missing book is a [DatabaseFailure].
+  Future<Result<void>> markFinished(int bookId, {required DateTime now});
+
+  /// Updates a book's editable metadata (AC-6C) — only the **provided** fields
+  /// (an omitted/`null` argument leaves the stored value untouched). Runs in one
+  /// transaction with a book-existence guard; non-metadata fields (progress,
+  /// file, offsets) are never touched. Returns a typed [Failure] on error / a
+  /// missing book.
+  Future<Result<void>> updateMetadata(
+    int bookId, {
+    String? title,
+    String? author,
+    String? seriesName,
+    String? seriesIndex,
+  });
+
   /// The absolute path of the book's cached cover image (extracted from the FB2
   /// `<coverpage>` at import and stored by uuid — sp-r5), or `null` when the
   /// book has no cover / no cached file. The library card (sp-r5) loads this

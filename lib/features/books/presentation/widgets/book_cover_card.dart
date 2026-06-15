@@ -28,6 +28,7 @@ class BookCoverCard extends StatelessWidget {
     this.readToday = 0,
     this.fileMissing = false,
     this.onTap,
+    this.onLongPress,
     super.key,
   });
 
@@ -52,6 +53,10 @@ class BookCoverCard extends StatelessWidget {
   /// Tapped to open the reader (or, for a missing file, the recovery dialog).
   final VoidCallback? onTap;
 
+  /// Long-pressed to open the quick-actions menu (AC-6A). Additive — the tap
+  /// behaviour is unchanged.
+  final VoidCallback? onLongPress;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -69,6 +74,7 @@ class BookCoverCard extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
+            onLongPress: onLongPress,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

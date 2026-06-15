@@ -18,7 +18,10 @@ import 'package:read_log/core/progress/progress_engine.dart';
 import 'package:read_log/core/utils/date_x.dart';
 import 'package:read_log/features/books/data/book_file_store.dart';
 import 'package:read_log/features/books/data/book_repository_impl.dart';
+import 'package:read_log/features/reader/data/bookmarks_repository_impl.dart';
 import 'package:read_log/features/reader/data/reader_repository_impl.dart';
+import 'package:read_log/features/reader/domain/reader_controls_config.dart';
+import 'package:read_log/features/reader/domain/reader_controls_store.dart';
 import 'package:read_log/features/reader/domain/reader_settings.dart';
 import 'package:read_log/features/reader/domain/reader_settings_store.dart';
 import 'package:read_log/features/reader/presentation/cubit/reader_cubit.dart';
@@ -38,6 +41,15 @@ class _NoopSettingsStore implements ReaderSettingsStore {
   Future<void> saveForBook(int bookId, ReaderSettings settings) async {}
   @override
   Future<void> saveGlobal(ReaderSettings settings) async {}
+}
+
+/// A no-op controls store (this integration is about progress, not controls).
+class _NoopControlsStore implements ReaderControlsStore {
+  @override
+  Stream<ReaderControlsConfig> watch() =>
+      Stream<ReaderControlsConfig>.value(ReaderControlsConfig.defaults());
+  @override
+  Future<void> save(ReaderControlsConfig config) async {}
 }
 
 void main() {
@@ -100,7 +112,11 @@ void main() {
   ReaderCubit buildCubit() => ReaderCubit(
         repository: readerRepo,
         settingsStore: _NoopSettingsStore(),
+        controlsStore: _NoopControlsStore(),
         bookRepository: bookRepo,
+        // Real bookmarks repo over the in-memory DB (Epic C) — empty for these
+        // progress specs, but the watch streams must construct.
+        bookmarksRepository: BookmarksRepositoryImpl(db.bookmarksDao),
         // Parse inline (no isolate) for a deterministic headless test.
         parseRunner: (b, {required timeout}) async => Fb2Parser.parse(b),
         clock: clock,

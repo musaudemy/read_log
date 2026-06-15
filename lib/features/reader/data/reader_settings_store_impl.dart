@@ -35,7 +35,7 @@ class ReaderSettingsStoreImpl implements ReaderSettingsStore {
       _dao.upsertGlobal(_companion(settings));
 
   /// Builds the full-field companion from the encoded storage tokens. Every
-  /// reader write sets all four value columns (a per-book row that carries the
+  /// reader write sets all value columns (a per-book row that carries the
   /// complete selection), which the DAO upserts onto the single row for the key.
   ReaderSettingsCompanion _companion(ReaderSettings settings) {
     final fields = ReaderSettingsCodec.encode(settings);
@@ -44,6 +44,9 @@ class ReaderSettingsStoreImpl implements ReaderSettingsStore {
       fontFamily: Value(fields.fontFamily),
       themeMode: Value(fields.themeMode),
       orientationLock: Value(fields.orientationLock),
+      readingMargin: Value(fields.readingMargin),
+      fontWeight: Value(fields.fontWeight),
+      lineSpacing: Value(fields.lineSpacing),
     );
   }
 }

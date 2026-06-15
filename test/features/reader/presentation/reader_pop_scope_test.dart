@@ -82,7 +82,9 @@ void main() {
   ReaderCubit cubit() => ReaderCubit(
         repository: repo,
         settingsStore: settingsStore,
+        controlsStore: stubbedControlsStore(),
         bookRepository: bookRepo,
+        bookmarksRepository: stubbedBookmarksRepository(),
         parseRunner: inlineRunner,
         clock: now.call,
       )..open(book.id);
@@ -203,6 +205,216 @@ void main() {
     expect(find.text('open reader'), findsOneWidget);
 
     await readerCubit.close();
+  });
+
+  testWidgets(
+      'R-P4 (publish-blocker): a system back while the settings endDrawer is '
+      'open CLOSES the drawer only — the reader route does NOT pop and NO '
+      'exit-commit fires; a SECOND back runs the normal exit/commit path',
+      (tester) async {
+    final readerCubit = await pumpReaderRoute(tester);
+
+    // Dwell-read forward (confirmed page 3) so a REAL exit has progress to
+    // commit — proving the difference between a drawer-close back and an
+    // exit back.
+    dwellReadTo(readerCubit, 4500); // page 3
+
+    // Reveal the controls overlay (it starts hidden) so the ⚙ config button is
+    // present, then open the right-side reading-settings panel (the Scaffold's
+    // endDrawer) exactly as the user does.
+    readerCubit.toggleOverlay();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('reader_settings')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('reader_settings_panel')),
+      findsOneWidget,
+      reason: 'the settings endDrawer is open',
+    );
+
+    // FIRST system back: the open endDrawer registers a LocalHistoryEntry on the
+    // route, so the framework consumes this back to CLOSE the drawer — it never
+    // reaches the reader route's PopScope, so the exit sequence MUST NOT run.
+    final firstPop = await tester.binding.handlePopRoute();
+    expect(
+      firstPop,
+      isTrue,
+      reason: 'back handled (drawer-close local history)',
+    );
+    await tester.pumpAndSettle();
+
+    // The drawer closed, the reader is STILL the top route, and the exit-commit
+    // engine write did NOT fire (the publish-blocker bug: bypassing this guard
+    // would commit/pop on a drawer-close back).
+    expect(find.byKey(const Key('reader_settings_panel')), findsNothing);
+    expect(find.byType(ReaderScreen), findsOneWidget);
+    verifyNever(
+      () => bookRepo.updateCurrentPage(any(), any(), now: any(named: 'now')),
+    );
+
+    // SECOND system back: the drawer is gone, so this reaches the PopScope and
+    // runs the normal settle→commit→pop path — confirmed page 3 commits once.
+    final secondPop = await tester.binding.handlePopRoute();
+    expect(secondPop, isTrue, reason: 'back handled by the route PopScope');
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ReaderScreen), findsNothing);
+    expect(find.text('open reader'), findsOneWidget);
+    verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+        .called(1);
+
+    await readerCubit.close();
+  });
+
+  // ===========================================================================
+  // Task 2 — AC-2E / R-C: the bare-open Save/Keep misfire is closed. A
+  // persisted bookmark > confirmed must NOT, by itself, pop the dialog or
+  // commit anything new on an open→back with no scrolling. Only a real
+  // user skim-ahead this session arms it (the positive control).
+  // ===========================================================================
+  group('TC-NAV-NODIALOG (AC-2E / R-C)', () {
+    // A book seeded with a deep persisted bookmark (page 20) ABOVE confirmed
+    // (page 5) — the exact seed that used to make exitNeedsDialog fire on open.
+    const seededBook = ReaderBook(
+      id: 7,
+      title: 'The Long Night',
+      author: 'Ada Lovelace',
+      filePath: 'long.fb2',
+      totalChars: 90000,
+      bookmarkOffset: 30000, // page 20
+      confirmedOffset: 7500, // page 5
+    );
+
+    final bigDoc = Fb2Parser.parseString(fb2MultiPage(pages: 40, sections: 6));
+
+    ReaderCubit seededCubit() {
+      when(() => repo.getReaderBook(any())).thenAnswer((_) async => seededBook);
+      return ReaderCubit(
+        repository: repo,
+        settingsStore: settingsStore,
+        controlsStore: stubbedControlsStore(),
+        bookRepository: bookRepo,
+        bookmarksRepository: stubbedBookmarksRepository(),
+        parseRunner: (b, {required timeout}) async => bigDoc,
+        clock: now.call,
+        bookmarkThrottle: Duration.zero,
+      )..open(7);
+    }
+
+    /// Pushes the reader over an arbitrary [cubit] (the shared helper hard-wires
+    /// the default `book`; these cases need the deep-seeded one).
+    Future<void> pushCubit(WidgetTester tester, ReaderCubit cubit) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => BlocProvider<ReaderCubit>.value(
+                        value: cubit,
+                        child: const ReaderScreen(),
+                      ),
+                    ),
+                  ),
+                  child: const Text('open reader'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('open reader'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+        'TC-NAV-NODIALOG-001: open→system-back with NO scroll shows NO '
+        'Save/Keep dialog and commits nothing above confirmed', (tester) async {
+      final cubit = seededCubit();
+      await pushCubit(tester, cubit);
+
+      // Do NOT scroll. Restore landed at page 20 (bookmark), confirmed page 5.
+      final popped = await tester.binding.handlePopRoute();
+      expect(popped, isTrue);
+      await tester.pumpAndSettle();
+
+      // No dialog appeared.
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.textContaining('Keep p.'), findsNothing);
+      // The reader popped.
+      expect(find.byType(ReaderScreen), findsNothing);
+
+      // No commit raised progress above confirmed (page 5). If a silent commit
+      // ran at all, it was the confirmed page — never the bookmark page 20.
+      final pages = verify(
+        () =>
+            bookRepo.updateCurrentPage(7, captureAny(), now: any(named: 'now')),
+      ).captured.cast<int>();
+      for (final p in pages) {
+        expect(
+          p,
+          lessThanOrEqualTo(5),
+          reason: 'a bare open→back must not commit the restored bookmark',
+        );
+      }
+
+      await cubit.close();
+    });
+
+    testWidgets(
+        'TC-NAV-NODIALOG-002 (positive control): open→scroll-ahead→back DOES '
+        'show the dialog; Keep commits confirmed', (tester) async {
+      // Fresh book (bookmark 0, confirmed 0) so a user scroll this session is
+      // unambiguously the thing that arms the dialog.
+      const freshBook = ReaderBook(
+        id: 7,
+        title: 'The Long Night',
+        author: 'Ada Lovelace',
+        filePath: 'long.fb2',
+        totalChars: 90000,
+        bookmarkOffset: 0,
+        confirmedOffset: 0,
+      );
+      when(() => repo.getReaderBook(any())).thenAnswer((_) async => freshBook);
+      final cubit = ReaderCubit(
+        repository: repo,
+        settingsStore: settingsStore,
+        controlsStore: stubbedControlsStore(),
+        bookRepository: bookRepo,
+        bookmarksRepository: stubbedBookmarksRepository(),
+        parseRunner: (b, {required timeout}) async => bigDoc,
+        clock: now.call,
+        bookmarkThrottle: Duration.zero,
+      )..open(7);
+      await pushCubit(tester, cubit);
+
+      // Dwell-read to page 3 (confirmed), then SKIM ahead to page 10 (peek) —
+      // a user scroll this session that raises the bookmark above confirmed.
+      cubit.onScrollOffset(4500); // page 3
+      now.advance(const Duration(milliseconds: 1600)); // confirm
+      cubit.onScrollOffset(15000); // page 10 (skim)
+      now.advance(const Duration(milliseconds: 300)); // peek (no confirm)
+
+      final popped = await tester.binding.handlePopRoute();
+      expect(popped, isTrue);
+      await tester.pumpAndSettle();
+
+      // The dialog appeared; choose Keep.
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byKey(const Key('exit_progress_keep')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('exit_progress_keep')));
+      await tester.pumpAndSettle();
+
+      // Keep committed the confirmed page (3), once; the reader popped.
+      verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+          .called(1);
+      expect(find.byType(ReaderScreen), findsNothing);
+
+      await cubit.close();
+    });
   });
 }
 

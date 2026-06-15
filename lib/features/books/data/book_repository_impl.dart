@@ -453,6 +453,93 @@ class BookRepositoryImpl implements BookRepository {
     }
   }
 
+  /// See [BookRepository.markFinished]. Mirrors [resetReadingProgress] exactly
+  /// (R-G): **one** [AppDatabase.transaction], a book-existence guard, then a
+  /// single book-row write — no `ReadingEntries` row is written, so finishing a
+  /// book never bumps today's total / streak / habits (AC-6B/6D / decision 4).
+  ///
+  /// The row write sets `currentPage = totalPages`, `confirmedOffset =
+  /// bookmarkOffset = totalChars` (both reading positions at the tail), and
+  /// `finishedAt = book.finishedAt ?? now` — idempotent, so a 2nd call keeps the
+  /// original finish instant (the same `?? now` discipline as
+  /// [updateCurrentPage]). No clamp / delta / offset→page math here (AC-NF5
+  /// untouched — finishing is a literal state flip, not a write through the
+  /// engine). Any failure rolls the whole transaction back as a typed
+  /// [DatabaseFailure] (F1).
+  @override
+  Future<Result<void>> markFinished(int bookId, {required DateTime now}) async {
+    try {
+      await _db.transaction(() async {
+        final book = await _bookDao.getById(bookId);
+        if (book == null) {
+          throw const DatabaseFailure('That book no longer exists.');
+        }
+
+        // Idempotent finish instant: keep the original when already finished.
+        final finishedAt = book.finishedAt ?? now;
+
+        // Single write: flag finished + both positions at the tail. NO entry
+        // write — the remaining pages are NOT credited to stats (decision 4).
+        await _bookDao.updateById(
+          bookId,
+          BooksCompanion(
+            currentPage: Value(book.totalPages),
+            finishedAt: Value(finishedAt),
+            confirmedOffset: Value(book.totalChars),
+            bookmarkOffset: Value(book.totalChars),
+          ),
+        );
+      });
+      return const Result.success(null);
+    } on DatabaseFailure catch (failure) {
+      return Result.failure(failure);
+    } catch (error) {
+      return Result.failure(DatabaseFailure.from(error));
+    }
+  }
+
+  /// See [BookRepository.updateMetadata]. One transaction with a book-existence
+  /// guard; only the **provided** fields are written (an omitted argument means
+  /// "leave as-is" — a `Value.absent()` column is not touched by Drift's
+  /// partial `write`). Non-metadata fields (progress, file, offsets) are never
+  /// included, so an edit can't perturb reading state. Typed failure on error /
+  /// a missing book.
+  @override
+  Future<Result<void>> updateMetadata(
+    int bookId, {
+    String? title,
+    String? author,
+    String? seriesName,
+    String? seriesIndex,
+  }) async {
+    try {
+      await _db.transaction(() async {
+        final book = await _bookDao.getById(bookId);
+        if (book == null) {
+          throw const DatabaseFailure('That book no longer exists.');
+        }
+
+        await _bookDao.updateById(
+          bookId,
+          BooksCompanion(
+            // Absent (omitted/null) ⇒ leave the column untouched.
+            title: title == null ? const Value.absent() : Value(title),
+            author: author == null ? const Value.absent() : Value(author),
+            seriesName:
+                seriesName == null ? const Value.absent() : Value(seriesName),
+            seriesIndex:
+                seriesIndex == null ? const Value.absent() : Value(seriesIndex),
+          ),
+        );
+      });
+      return const Result.success(null);
+    } on DatabaseFailure catch (failure) {
+      return Result.failure(failure);
+    } catch (error) {
+      return Result.failure(DatabaseFailure.from(error));
+    }
+  }
+
   /// Parses [bytes] (already in memory from the copy step) and caches the FB2
   /// cover under [uuid]. The parse runs OFF the UI thread via the same isolate
   /// seam as import/open (H-1 / Eng C7) — an image-heavy cover extraction can't

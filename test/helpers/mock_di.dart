@@ -29,7 +29,10 @@ import 'package:read_log/features/habits/domain/habit_repository.dart';
 import 'package:read_log/features/habits/presentation/cubit/habit_detail_cubit.dart';
 import 'package:read_log/features/habits/presentation/cubit/habit_form_cubit.dart';
 import 'package:read_log/features/habits/presentation/cubit/habits_cubit.dart';
+import 'package:read_log/features/reader/domain/bookmarks_repository.dart';
 import 'package:read_log/features/reader/domain/reader_book.dart';
+import 'package:read_log/features/reader/domain/reader_controls_config.dart';
+import 'package:read_log/features/reader/domain/reader_controls_store.dart';
 import 'package:read_log/features/reader/domain/reader_repository.dart';
 import 'package:read_log/features/reader/domain/reader_settings.dart';
 import 'package:read_log/features/reader/domain/reader_settings_store.dart';
@@ -186,6 +189,19 @@ MockDi registerMockDi({
       .thenAnswer((_) async {});
   when(() => readerSettingsStore.saveGlobal(any())).thenAnswer((_) async {});
 
+  // ---- ReaderControlsStore (Epic A — global controls config) ----------------
+  // Seeded so the reader cubit's controls watch yields the default config (the
+  // scrim renders transparent at brightness 1.0). save() is a no-op stub.
+  final readerControlsStore = MockReaderControlsStore();
+  when(() => readerControlsStore.watch())
+      .thenAnswer((_) => Stream.value(ReaderControlsConfig.defaults()));
+  when(() => readerControlsStore.save(any())).thenAnswer((_) async {});
+
+  // ---- BookmarksRepository (Epic C — bookmarks + highlights) ----------------
+  // Seeded so the reader cubit's watch streams yield empty lists (a ReaderLoaded
+  // carries bookmarks: [] / highlights: []); every write is a no-op stub.
+  final bookmarksRepo = stubbedBookmarksRepository();
+
   // ---- HabitRepository + ReadingEntryDao (Habits tab + detail/edit) ---------
   // Seeded so the shell's Habits tab renders (empty list → empty state). The
   // ONE shared per-day totals stream (P-1) is the entryDao's; seed it empty.
@@ -244,11 +260,15 @@ MockDi registerMockDi({
     // isolate and the reader resolves a Loaded state synchronously.
     ..registerLazySingleton<ReaderRepository>(() => readerRepo)
     ..registerLazySingleton<ReaderSettingsStore>(() => readerSettingsStore)
+    ..registerLazySingleton<ReaderControlsStore>(() => readerControlsStore)
+    ..registerLazySingleton<BookmarksRepository>(() => bookmarksRepo)
     ..registerFactory<ReaderCubit>(
       () => ReaderCubit(
         repository: getIt<ReaderRepository>(),
         settingsStore: getIt<ReaderSettingsStore>(),
+        controlsStore: getIt<ReaderControlsStore>(),
         bookRepository: getIt<BookRepository>(),
+        bookmarksRepository: getIt<BookmarksRepository>(),
         parseRunner: (bytes, {required timeout}) async => const Fb2Document(
           metadata: Fb2Metadata(),
           nodes: [

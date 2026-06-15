@@ -37,6 +37,16 @@
 ///
 /// The boundary is **inclusive**: `dwell >= dwellFloor` advances
 /// (TC-R7-TRACK-008).
+///
+/// ### Jump breaks contiguity (the BUG-D part-2 invariant)
+/// Confirmed advances only by **contiguous reading from its own frontier** — a
+/// **jump** that lands *above* the confirmed frontier disconnects the reader
+/// from that frontier, so reading forward *from the far jump landing* must NOT
+/// confirm across the skipped span (else a go-to-page / bookmark jump silently
+/// counts the jumped-over pages as read — TC-R7-TRACK-010). The contiguity break
+/// is *cleared* once the reader scrolls back **into the `confirmed + pageSize`
+/// band** (they reconnected with the frontier — TC-R7-TRACK-011); from there
+/// forward dwell-reading confirms again, page by page.
 library;
 
 /// The default reading **dwell floor**: a page must be on screen at least this
@@ -46,6 +56,16 @@ library;
 /// tracker stricter about what counts as reading; it never affects stored
 /// positions (those are char offsets), only what gets *confirmed*.
 const Duration kReadingDwellFloor = Duration(milliseconds: 1500);
+
+/// The **contiguity reconnection band** (chars): after a forward jump breaks
+/// contiguity, a scroll back to within this many chars *above* the confirmed
+/// frontier is treated as the reader rejoining the frontier (so forward reading
+/// confirms again — TC-R7-TRACK-011). Seeded to one synthetic page so it tracks
+/// the page granularity progress is committed in, without the tracker itself
+/// doing any offset→page math (that stays `SyntheticPages`' single home — the
+/// value is injected, not computed here). A jump above `confirmed + this` stays
+/// disconnected (the jumped-over span is never confirmed — TC-R7-TRACK-010).
+const int kContiguityBand = 1500;
 
 /// Maintains monotonic confirmed reading progress + a latest-position bookmark
 /// from a stream of page-change events. Pure + deterministic (inject the
@@ -63,12 +83,19 @@ class ReadingTracker {
     int initialConfirmedOffset = 0,
     int initialBookmarkOffset = 0,
     this.dwellFloor = kReadingDwellFloor,
+    this.contiguityBand = kContiguityBand,
   })  : _confirmedOffset =
             initialConfirmedOffset < 0 ? 0 : initialConfirmedOffset,
         _bookmarkOffset = initialBookmarkOffset < 0 ? 0 : initialBookmarkOffset;
 
   /// The minimum dwell for a scrolled-to page to count as *read*.
   final Duration dwellFloor;
+
+  /// The char band above the confirmed frontier within which a scroll is
+  /// "contiguous" with that frontier (see [kContiguityBand]). A forward jump
+  /// landing beyond `confirmedOffset + contiguityBand` disconnects the reader
+  /// from the frontier until they scroll back into the band.
+  final int contiguityBand;
 
   int _confirmedOffset;
   int _bookmarkOffset;
@@ -80,6 +107,14 @@ class ReadingTracker {
   /// Whether [_pendingOffset] was reached by a contiguous scroll (eligible to
   /// confirm) rather than a jump landing (never eligible).
   bool _pendingByScroll = false;
+
+  /// Whether contiguity with the confirmed frontier is currently **broken** by a
+  /// forward jump (a jump that landed above `confirmed + contiguityBand`). While
+  /// broken, a scroll cannot confirm — reading is happening in a jumped-to region
+  /// disconnected from the confirmed frontier, so it must not count across the
+  /// skipped gap (BUG D part 2 / TC-R7-TRACK-010). Cleared when the reader scrolls
+  /// back into the `confirmed + contiguityBand` band (TC-R7-TRACK-011).
+  bool _contiguityBroken = false;
 
   /// The timestamp the reader arrived at [_pendingOffset] (dwell start).
   DateTime? _pendingSince;
@@ -114,6 +149,37 @@ class ReadingTracker {
     // The bookmark is always the latest position (peeks + jumps included).
     _bookmarkOffset = offset;
 
+    // Maintain the contiguity-break flag (BUG D part 2):
+    //  * a forward JUMP above the `confirmed + contiguityBand` band disconnects
+    //    the reader from the confirmed frontier (reading from there must not
+    //    confirm across the skipped gap);
+    //  * any move (scroll OR jump) back INTO the band reconnects — the reader is
+    //    adjacent to the frontier again, so forward reading can confirm.
+    //
+    // CALLER INVARIANT (the reason a *scroll* never needs its own break check):
+    // a non-jump `onPageChange` event MUST be emitted per **visible-page change**
+    // — the cubit's `onScrollOffset` fires once each time the TOP-VISIBLE node
+    // changes (one node's `charOffset` per event), so a contiguous scroll steps
+    // the offset forward by at most ~one page per event, never a multi-page leap.
+    // Given `contiguityBand` is one synthetic page, a non-jump event therefore
+    // can never land beyond `confirmed + band` while still adjacent to the
+    // frontier: each scroll event re-enters the band, keeps it cleared, and lets
+    // the dwell rule advance the frontier page by page. Only a JUMP can vault
+    // past the band in a single event — which is exactly the case the `isJump`
+    // branch catches. If that emission cadence ever changes (e.g. a scroll event
+    // could skip multiple pages at once), this gate would silently over-confirm
+    // the skipped span — re-derive it before changing how scroll events fire.
+    final withinBand = offset <= _confirmedOffset + contiguityBand;
+    if (withinBand) {
+      _contiguityBroken = false;
+    } else if (isJump) {
+      _contiguityBroken = true;
+    }
+    // (A *scroll* beyond the band does not, by itself, break contiguity — a long
+    // single scroll from the frontier is contiguous reading; only a jump leaps.
+    // Per the caller invariant above, a scroll event cannot actually land beyond
+    // the band, so this `else if` only ever fires for a real jump.)
+
     // Begin a fresh dwell on the new position. A jump landing is never eligible
     // to confirm; a scroll landing is.
     _pendingOffset = offset;
@@ -135,8 +201,13 @@ class ReadingTracker {
     if (pending == null || since == null) return;
 
     final dwell = at.difference(since);
-    if (_pendingByScroll && dwell >= dwellFloor && pending > _confirmedOffset) {
-      // Monotonic up-only: only advance, never lower (AC-R11).
+    if (_pendingByScroll &&
+        !_contiguityBroken &&
+        dwell >= dwellFloor &&
+        pending > _confirmedOffset) {
+      // Monotonic up-only: only advance, never lower (AC-R11). Gated by
+      // contiguity so reading from a far jump landing can't leap the confirmed
+      // frontier across the skipped span (BUG D part 2 / TC-R7-TRACK-010).
       _confirmedOffset = pending;
     }
 

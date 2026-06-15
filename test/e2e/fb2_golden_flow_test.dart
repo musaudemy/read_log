@@ -63,8 +63,10 @@ import 'package:read_log/features/books/data/book_file_store.dart';
 import 'package:read_log/features/books/domain/book_repository.dart';
 import 'package:read_log/features/books/presentation/cubit/bookshelf_cubit.dart';
 import 'package:read_log/features/books/presentation/cubit/import_cubit.dart';
+import 'package:read_log/features/reader/domain/bookmarks_repository.dart';
 import 'package:read_log/features/reader/domain/reader_repository.dart';
 import 'package:read_log/features/reader/domain/reader_settings.dart';
+import 'package:read_log/features/reader/domain/reader_controls_store.dart';
 import 'package:read_log/features/reader/domain/reader_settings_store.dart';
 import 'package:read_log/features/reader/presentation/cubit/reader_cubit.dart';
 import 'package:read_log/features/statistics/domain/statistics_repository.dart';
@@ -171,7 +173,9 @@ void main() {
     return ReaderCubit(
       repository: getIt<ReaderRepository>(),
       settingsStore: getIt<ReaderSettingsStore>(),
+      controlsStore: getIt<ReaderControlsStore>(),
       bookRepository: getIt<BookRepository>(),
+      bookmarksRepository: getIt<BookmarksRepository>(),
       parseRunner: (bytes, {required timeout}) async => fakeDoc,
       clock: clock,
     );
