@@ -90,8 +90,6 @@ void main() {
       await tester.pump();
       di.allBooks.add(const []);
       di.streak.add(0);
-      di.activeHabits.add(const []);
-      di.habitTotals.add(const []);
       di.todayTotal.add(0);
       await tester.pumpAndSettle();
 

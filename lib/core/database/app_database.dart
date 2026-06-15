@@ -2,13 +2,14 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../utils/id_generator.dart';
 import 'daos/book_dao.dart';
 import 'daos/bookmarks_dao.dart';
-import 'daos/habit_dao.dart';
+import 'daos/goal_dao.dart';
 import 'daos/reader_controls_dao.dart';
 import 'daos/reader_settings_dao.dart';
 import 'daos/reading_entry_dao.dart';
@@ -19,7 +20,7 @@ part 'app_database.g.dart';
 
 /// The ReadLog Drift database — the single SQLite store for the offline app.
 ///
-/// Owns the [Books], [ReadingEntries] and [Habits] tables and exposes their
+/// Owns the [Books], [ReadingEntries] and [Goals] tables and exposes their
 /// DAOs. `PRAGMA foreign_keys = ON` is enabled in
 /// [MigrationStrategy.beforeOpen] so deleting a book cascades its entries
 /// (AC-03). Opening is wrapped so any failure surfaces as a named
@@ -28,7 +29,7 @@ part 'app_database.g.dart';
   tables: [
     Books,
     ReadingEntries,
-    Habits,
+    Goals,
     ReaderSettings,
     ReaderControls,
     Bookmarks,
@@ -37,7 +38,7 @@ part 'app_database.g.dart';
   daos: [
     BookDao,
     ReadingEntryDao,
-    HabitDao,
+    GoalDao,
     ReaderSettingsDao,
     ReaderControlsDao,
     BookmarksDao,
@@ -66,7 +67,7 @@ class AppDatabase extends _$AppDatabase {
   final IdGenerator _newId;
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -77,12 +78,26 @@ class AppDatabase extends _$AppDatabase {
         onUpgrade: (m, from, to) async {
           // v1 → v2 (Habits + per-book reminders + category hook). All
           // additive: a new table + ADD COLUMNs. Existing Books/ReadingEntries
-          // rows are preserved (ACH-11/18). `Habits.categoryId` ships inside
-          // the new table's createTable; only `Books.categoryId` is an
-          // addColumn. `reminderEnabled` carries a column default so the ADD
-          // COLUMN backfills existing rows (Eng A-4.2).
+          // rows are preserved (ACH-11/18). The `habits` table is created via
+          // RAW SQL (its frozen v2 DDL) — the `Habits` table class was removed
+          // from `tables.dart` in v8, so `m.createTable(habits)` no longer
+          // compiles. Keeping the historical step faithful means a pre-v2 DB
+          // still materialises `habits` on the way up; the v7→v8 step below then
+          // DROPs it. (Functionally it is created-then-dropped on a long upgrade
+          // path, which is correct: the table genuinely existed at v2..v7.)
+          // `Books.categoryId`/`reminderEnabled`/`reminderTime` are the ADD
+          // COLUMNs; `reminderEnabled` carries a column default so the ADD
+          // backfills existing rows (Eng A-4.2).
           if (from < 2) {
-            await m.createTable(habits);
+            await customStatement(
+              'CREATE TABLE IF NOT EXISTS "habits" ('
+              '"id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, '
+              '"name" TEXT NOT NULL, "type" TEXT NOT NULL, '
+              '"target_pages" INTEGER NULL, "created_at" INTEGER NOT NULL, '
+              '"archived_at" INTEGER NULL, '
+              '"sort_order" INTEGER NOT NULL DEFAULT 0, '
+              '"category_id" INTEGER NULL)',
+            );
             await m.addColumn(books, books.categoryId);
             await m.addColumn(books, books.reminderEnabled);
             await m.addColumn(books, books.reminderTime);
@@ -211,6 +226,26 @@ class AppDatabase extends _$AppDatabase {
             if (!await _columnExists(readerSettings, 'line_spacing')) {
               await m.addColumn(readerSettings, readerSettings.lineSpacing);
             }
+          }
+          // v7 → v8 (reading Goals replace auto-derived Habits — the
+          // goals-and-analytics refactor). This step is **DESTRUCTIVE** by
+          // design (the only such migration): the `habits` table is DROPPED and
+          // the new `goals` table is created EMPTY.
+          //
+          // `m.deleteTable('habits')` emits `DROP TABLE IF EXISTS` (FK-safe,
+          // idempotent — re-running on an already-v8 DB is a no-op). Dropping
+          // habits is acceptable because the app is unpublished/single-user and
+          // habits were *auto-derived* from reading — discarding a goal target
+          // loses no reading data (CEO G5 / R1). We emit a debug log on the drop
+          // so a field report is explainable (Eng #7). The reading-derived stats
+          // are unaffected (Books/ReadingEntries are never touched here).
+          if (from < 8) {
+            debugPrint(
+              'ReadLog migration v7->v8: dropping the legacy `habits` table '
+              '(auto-derived; reading data unaffected) and creating `goals`.',
+            );
+            await m.deleteTable('habits');
+            await m.createTable(goals);
           }
         },
         beforeOpen: (details) async {

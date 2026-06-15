@@ -31,12 +31,12 @@ import 'package:drift/drift.dart';
 /// ```json
 /// {
 ///   "formatVersion": 3,
-///   "schemaVersion": 3,
+///   "schemaVersion": 8,
 ///   "exportedAt": "2026-06-05T09:00:00.000",
 ///   "tables": {
 ///     "books":           [ { "id": 1, "title": "…", … }, … ],
 ///     "reading_entries": [ { … }, … ],
-///     "habits":          [ … ],
+///     "goals":           [ … ],
 ///     "reader_settings": [ … ]
 ///   }
 /// }

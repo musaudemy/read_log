@@ -176,39 +176,47 @@ class Highlights extends Table {
   DateTimeColumn get createdAt => dateTime()();
 }
 
-/// One row per user-defined reading **goal** (a "habit"). There is **no**
-/// per-day check-in table — the daily ✓/✗ grid is *derived* from
-/// [ReadingEntries] via `HabitEngine.isMet` (parent decision: fully derived).
+/// One row per active reading **goal**, keyed by [period] (schema v8 — the
+/// goals-and-analytics refactor that REPLACED the auto-derived Habits feature).
 ///
-/// `type` is stored as TEXT (`'yesno' | 'count'`) — not an enum index — so the
-/// enum is rename-safe; the single mapping lives on `HabitType` in the domain.
-@DataClassName('HabitRow')
-class Habits extends Table {
+/// A goal is just a target: its daily achievement (✓/✗ on the statistics
+/// calendar) is *derived* from [ReadingEntries] via `GoalEngine.isMet`
+/// (`dayTotal >= targetPages`) — there is no per-day check-in to store.
+///
+/// [period] is a **stable string token** (`'daily'` is the only row built now;
+/// `'weekly'`/`'monthly'` are future rows — no schema change needed, per the
+/// plan's scope note: the column makes *storage* extensible, the weekly/monthly
+/// *logic* is future work). It is `NOT NULL UNIQUE` (via [uniqueKeys]) so there
+/// is at most one goal per period; **no row = no goal**, and clearing a goal
+/// deletes the row. `targetPages >= 1` is validated at the **repo/form** layer
+/// (mirroring the old `Habit.isValidShape`), NOT a DB CHECK (Eng S5).
+@DataClassName('GoalRow')
+class Goals extends Table {
   /// Surrogate primary key.
   IntColumn get id => integer().autoIncrement()();
 
-  /// Habit name (required, non-empty enforced at the form / cubit layer).
-  TextColumn get name => text()();
+  /// The goal period as a stable string token (`'daily'` now). `NOT NULL`
+  /// (a plain unique key works — unlike a nullable column SQLite would treat
+  /// multiple NULLs as distinct) and UNIQUE via [uniqueKeys] (one goal per
+  /// period). The enum-like token is rename-safe; the daily-goal mapping lives
+  /// in the repository.
+  TextColumn get period => text()();
 
-  /// `'yesno'` (read anything) or `'count'` (read ≥ [targetPages]).
-  TextColumn get type => text()();
+  /// Daily page target. `>= 1` enforced at the repo/form layer (Eng S5), not as
+  /// a DB CHECK — the DAO stores whatever it is given.
+  IntColumn get targetPages => integer()();
 
-  /// Daily page target — required (≥1) for `count`, `null` for `yesno`.
-  IntColumn get targetPages => integer().nullable()();
-
-  /// When the habit was created.
+  /// When the goal row was created.
   DateTimeColumn get createdAt => dateTime()();
 
-  /// Soft-archive instant; `null` while active. Archiving keeps history but
-  /// hides the habit from the active list (ACH-02).
-  DateTimeColumn get archivedAt => dateTime().nullable()();
+  /// When the goal row was last written.
+  DateTimeColumn get updatedAt => dateTime()();
 
-  /// Stable list ordering; defaults 0. Lower sorts first.
-  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
-
-  /// Forward-compatible category hook (parent "Resolved Decisions"). Always
-  /// `null` this iteration; null = global/uncategorized.
-  IntColumn get categoryId => integer().nullable()();
+  /// At most one goal per [period].
+  @override
+  List<Set<Column>> get uniqueKeys => [
+        {period},
+      ];
 }
 
 /// One row per `(book, civil day)` — the dated reading events that drive every

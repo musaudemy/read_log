@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:read_log/core/backup/snapshot.dart';
 import 'package:read_log/core/database/app_database.dart';
+import 'package:read_log/core/database/daos/goal_dao.dart';
 
 import '../../helpers/db_harness.dart';
 
@@ -18,7 +19,7 @@ void main() {
   tearDown(() async => db.close());
 
   /// Seeds one fully-populated v3 book (every v3 column non-default), an entry,
-  /// a habit, a reader-settings row — so the dump has something for every table.
+  /// a goal, a reader-settings row — so the dump has something for every table.
   Future<int> seedEverything() async {
     final bookId = await db.bookDao.insertBook(
       BooksCompanion.insert(
@@ -50,13 +51,10 @@ void main() {
       pagesRead: 30,
       updatedAt: DateTime(2026, 6, 4, 20),
     );
-    await db.habitDao.insertHabit(
-      HabitsCompanion.insert(
-        name: 'Read 50 pages a day',
-        type: 'count',
-        targetPages: const Value(50),
-        createdAt: DateTime(2026, 6, 1),
-      ),
+    await db.goalDao.setGoalForPeriod(
+      period: GoalDao.dailyPeriod,
+      targetPages: 50,
+      now: DateTime(2026, 6, 1),
     );
     await db.readerSettingsDao.upsertGlobal(
       const ReaderSettingsCompanion(
@@ -74,7 +72,7 @@ void main() {
     await seedEverything();
     final snap = await DatabaseSnapshot.build(db, exportedAt: exportedAt);
 
-    expect(snap.schemaVersion, db.schemaVersion); // 3
+    expect(snap.schemaVersion, db.schemaVersion);
     expect(snap.formatVersion, DatabaseSnapshot.currentFormatVersion);
     expect(snap.exportedAt, exportedAt);
 
@@ -103,7 +101,8 @@ void main() {
 
     // Other tables present.
     expect(snap.rowsFor('reading_entries').single['end_page'], 30);
-    expect(snap.rowsFor('habits').single['name'], 'Read 50 pages a day');
+    expect(snap.rowsFor('goals').single['target_pages'], 50);
+    expect(snap.rowsFor('goals').single['period'], 'daily');
     expect(snap.rowsFor('reader_settings').single['theme_mode'], 'night');
   });
 

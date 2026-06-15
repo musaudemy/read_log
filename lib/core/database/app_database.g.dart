@@ -1389,11 +1389,11 @@ class ReadingEntriesCompanion extends UpdateCompanion<ReadingEntryRow> {
   }
 }
 
-class $HabitsTable extends Habits with TableInfo<$HabitsTable, HabitRow> {
+class $GoalsTable extends Goals with TableInfo<$GoalsTable, GoalRow> {
   @override
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
-  $HabitsTable(this.attachedDatabase, [this._alias]);
+  $GoalsTable(this.attachedDatabase, [this._alias]);
   static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
   late final GeneratedColumn<int> id = GeneratedColumn<int>(
@@ -1403,89 +1403,58 @@ class $HabitsTable extends Habits with TableInfo<$HabitsTable, HabitRow> {
       requiredDuringInsert: false,
       defaultConstraints:
           GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
-  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  static const VerificationMeta _periodMeta = const VerificationMeta('period');
   @override
-  late final GeneratedColumn<String> name = GeneratedColumn<String>(
-      'name', aliasedName, false,
-      type: DriftSqlType.string, requiredDuringInsert: true);
-  static const VerificationMeta _typeMeta = const VerificationMeta('type');
-  @override
-  late final GeneratedColumn<String> type = GeneratedColumn<String>(
-      'type', aliasedName, false,
+  late final GeneratedColumn<String> period = GeneratedColumn<String>(
+      'period', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
   static const VerificationMeta _targetPagesMeta =
       const VerificationMeta('targetPages');
   @override
   late final GeneratedColumn<int> targetPages = GeneratedColumn<int>(
-      'target_pages', aliasedName, true,
-      type: DriftSqlType.int, requiredDuringInsert: false);
+      'target_pages', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
   static const VerificationMeta _createdAtMeta =
       const VerificationMeta('createdAt');
   @override
   late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
       'created_at', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
-  static const VerificationMeta _archivedAtMeta =
-      const VerificationMeta('archivedAt');
+  static const VerificationMeta _updatedAtMeta =
+      const VerificationMeta('updatedAt');
   @override
-  late final GeneratedColumn<DateTime> archivedAt = GeneratedColumn<DateTime>(
-      'archived_at', aliasedName, true,
-      type: DriftSqlType.dateTime, requiredDuringInsert: false);
-  static const VerificationMeta _sortOrderMeta =
-      const VerificationMeta('sortOrder');
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+      'updated_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
   @override
-  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
-      'sort_order', aliasedName, false,
-      type: DriftSqlType.int,
-      requiredDuringInsert: false,
-      defaultValue: const Constant(0));
-  static const VerificationMeta _categoryIdMeta =
-      const VerificationMeta('categoryId');
-  @override
-  late final GeneratedColumn<int> categoryId = GeneratedColumn<int>(
-      'category_id', aliasedName, true,
-      type: DriftSqlType.int, requiredDuringInsert: false);
-  @override
-  List<GeneratedColumn> get $columns => [
-        id,
-        name,
-        type,
-        targetPages,
-        createdAt,
-        archivedAt,
-        sortOrder,
-        categoryId
-      ];
+  List<GeneratedColumn> get $columns =>
+      [id, period, targetPages, createdAt, updatedAt];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
   String get actualTableName => $name;
-  static const String $name = 'habits';
+  static const String $name = 'goals';
   @override
-  VerificationContext validateIntegrity(Insertable<HabitRow> instance,
+  VerificationContext validateIntegrity(Insertable<GoalRow> instance,
       {bool isInserting = false}) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('id')) {
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     }
-    if (data.containsKey('name')) {
-      context.handle(
-          _nameMeta, name.isAcceptableOrUnknown(data['name']!, _nameMeta));
+    if (data.containsKey('period')) {
+      context.handle(_periodMeta,
+          period.isAcceptableOrUnknown(data['period']!, _periodMeta));
     } else if (isInserting) {
-      context.missing(_nameMeta);
-    }
-    if (data.containsKey('type')) {
-      context.handle(
-          _typeMeta, type.isAcceptableOrUnknown(data['type']!, _typeMeta));
-    } else if (isInserting) {
-      context.missing(_typeMeta);
+      context.missing(_periodMeta);
     }
     if (data.containsKey('target_pages')) {
       context.handle(
           _targetPagesMeta,
           targetPages.isAcceptableOrUnknown(
               data['target_pages']!, _targetPagesMeta));
+    } else if (isInserting) {
+      context.missing(_targetPagesMeta);
     }
     if (data.containsKey('created_at')) {
       context.handle(_createdAtMeta,
@@ -1493,21 +1462,11 @@ class $HabitsTable extends Habits with TableInfo<$HabitsTable, HabitRow> {
     } else if (isInserting) {
       context.missing(_createdAtMeta);
     }
-    if (data.containsKey('archived_at')) {
-      context.handle(
-          _archivedAtMeta,
-          archivedAt.isAcceptableOrUnknown(
-              data['archived_at']!, _archivedAtMeta));
-    }
-    if (data.containsKey('sort_order')) {
-      context.handle(_sortOrderMeta,
-          sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta));
-    }
-    if (data.containsKey('category_id')) {
-      context.handle(
-          _categoryIdMeta,
-          categoryId.isAcceptableOrUnknown(
-              data['category_id']!, _categoryIdMeta));
+    if (data.containsKey('updated_at')) {
+      context.handle(_updatedAtMeta,
+          updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
     }
     return context;
   }
@@ -1515,120 +1474,88 @@ class $HabitsTable extends Habits with TableInfo<$HabitsTable, HabitRow> {
   @override
   Set<GeneratedColumn> get $primaryKey => {id};
   @override
-  HabitRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+        {period},
+      ];
+  @override
+  GoalRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
-    return HabitRow(
+    return GoalRow(
       id: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
-      name: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}name'])!,
-      type: attachedDatabase.typeMapping
-          .read(DriftSqlType.string, data['${effectivePrefix}type'])!,
+      period: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}period'])!,
       targetPages: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}target_pages']),
+          .read(DriftSqlType.int, data['${effectivePrefix}target_pages'])!,
       createdAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
-      archivedAt: attachedDatabase.typeMapping
-          .read(DriftSqlType.dateTime, data['${effectivePrefix}archived_at']),
-      sortOrder: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}sort_order'])!,
-      categoryId: attachedDatabase.typeMapping
-          .read(DriftSqlType.int, data['${effectivePrefix}category_id']),
+      updatedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
     );
   }
 
   @override
-  $HabitsTable createAlias(String alias) {
-    return $HabitsTable(attachedDatabase, alias);
+  $GoalsTable createAlias(String alias) {
+    return $GoalsTable(attachedDatabase, alias);
   }
 }
 
-class HabitRow extends DataClass implements Insertable<HabitRow> {
+class GoalRow extends DataClass implements Insertable<GoalRow> {
   /// Surrogate primary key.
   final int id;
 
-  /// Habit name (required, non-empty enforced at the form / cubit layer).
-  final String name;
+  /// The goal period as a stable string token (`'daily'` now). `NOT NULL`
+  /// (a plain unique key works — unlike a nullable column SQLite would treat
+  /// multiple NULLs as distinct) and UNIQUE via [uniqueKeys] (one goal per
+  /// period). The enum-like token is rename-safe; the daily-goal mapping lives
+  /// in the repository.
+  final String period;
 
-  /// `'yesno'` (read anything) or `'count'` (read ≥ [targetPages]).
-  final String type;
+  /// Daily page target. `>= 1` enforced at the repo/form layer (Eng S5), not as
+  /// a DB CHECK — the DAO stores whatever it is given.
+  final int targetPages;
 
-  /// Daily page target — required (≥1) for `count`, `null` for `yesno`.
-  final int? targetPages;
-
-  /// When the habit was created.
+  /// When the goal row was created.
   final DateTime createdAt;
 
-  /// Soft-archive instant; `null` while active. Archiving keeps history but
-  /// hides the habit from the active list (ACH-02).
-  final DateTime? archivedAt;
-
-  /// Stable list ordering; defaults 0. Lower sorts first.
-  final int sortOrder;
-
-  /// Forward-compatible category hook (parent "Resolved Decisions"). Always
-  /// `null` this iteration; null = global/uncategorized.
-  final int? categoryId;
-  const HabitRow(
+  /// When the goal row was last written.
+  final DateTime updatedAt;
+  const GoalRow(
       {required this.id,
-      required this.name,
-      required this.type,
-      this.targetPages,
+      required this.period,
+      required this.targetPages,
       required this.createdAt,
-      this.archivedAt,
-      required this.sortOrder,
-      this.categoryId});
+      required this.updatedAt});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<int>(id);
-    map['name'] = Variable<String>(name);
-    map['type'] = Variable<String>(type);
-    if (!nullToAbsent || targetPages != null) {
-      map['target_pages'] = Variable<int>(targetPages);
-    }
+    map['period'] = Variable<String>(period);
+    map['target_pages'] = Variable<int>(targetPages);
     map['created_at'] = Variable<DateTime>(createdAt);
-    if (!nullToAbsent || archivedAt != null) {
-      map['archived_at'] = Variable<DateTime>(archivedAt);
-    }
-    map['sort_order'] = Variable<int>(sortOrder);
-    if (!nullToAbsent || categoryId != null) {
-      map['category_id'] = Variable<int>(categoryId);
-    }
+    map['updated_at'] = Variable<DateTime>(updatedAt);
     return map;
   }
 
-  HabitsCompanion toCompanion(bool nullToAbsent) {
-    return HabitsCompanion(
+  GoalsCompanion toCompanion(bool nullToAbsent) {
+    return GoalsCompanion(
       id: Value(id),
-      name: Value(name),
-      type: Value(type),
-      targetPages: targetPages == null && nullToAbsent
-          ? const Value.absent()
-          : Value(targetPages),
+      period: Value(period),
+      targetPages: Value(targetPages),
       createdAt: Value(createdAt),
-      archivedAt: archivedAt == null && nullToAbsent
-          ? const Value.absent()
-          : Value(archivedAt),
-      sortOrder: Value(sortOrder),
-      categoryId: categoryId == null && nullToAbsent
-          ? const Value.absent()
-          : Value(categoryId),
+      updatedAt: Value(updatedAt),
     );
   }
 
-  factory HabitRow.fromJson(Map<String, dynamic> json,
+  factory GoalRow.fromJson(Map<String, dynamic> json,
       {ValueSerializer? serializer}) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
-    return HabitRow(
+    return GoalRow(
       id: serializer.fromJson<int>(json['id']),
-      name: serializer.fromJson<String>(json['name']),
-      type: serializer.fromJson<String>(json['type']),
-      targetPages: serializer.fromJson<int?>(json['targetPages']),
+      period: serializer.fromJson<String>(json['period']),
+      targetPages: serializer.fromJson<int>(json['targetPages']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
-      archivedAt: serializer.fromJson<DateTime?>(json['archivedAt']),
-      sortOrder: serializer.fromJson<int>(json['sortOrder']),
-      categoryId: serializer.fromJson<int?>(json['categoryId']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
     );
   }
   @override
@@ -1636,154 +1563,114 @@ class HabitRow extends DataClass implements Insertable<HabitRow> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<int>(id),
-      'name': serializer.toJson<String>(name),
-      'type': serializer.toJson<String>(type),
-      'targetPages': serializer.toJson<int?>(targetPages),
+      'period': serializer.toJson<String>(period),
+      'targetPages': serializer.toJson<int>(targetPages),
       'createdAt': serializer.toJson<DateTime>(createdAt),
-      'archivedAt': serializer.toJson<DateTime?>(archivedAt),
-      'sortOrder': serializer.toJson<int>(sortOrder),
-      'categoryId': serializer.toJson<int?>(categoryId),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
     };
   }
 
-  HabitRow copyWith(
+  GoalRow copyWith(
           {int? id,
-          String? name,
-          String? type,
-          Value<int?> targetPages = const Value.absent(),
+          String? period,
+          int? targetPages,
           DateTime? createdAt,
-          Value<DateTime?> archivedAt = const Value.absent(),
-          int? sortOrder,
-          Value<int?> categoryId = const Value.absent()}) =>
-      HabitRow(
+          DateTime? updatedAt}) =>
+      GoalRow(
         id: id ?? this.id,
-        name: name ?? this.name,
-        type: type ?? this.type,
-        targetPages: targetPages.present ? targetPages.value : this.targetPages,
+        period: period ?? this.period,
+        targetPages: targetPages ?? this.targetPages,
         createdAt: createdAt ?? this.createdAt,
-        archivedAt: archivedAt.present ? archivedAt.value : this.archivedAt,
-        sortOrder: sortOrder ?? this.sortOrder,
-        categoryId: categoryId.present ? categoryId.value : this.categoryId,
+        updatedAt: updatedAt ?? this.updatedAt,
       );
-  HabitRow copyWithCompanion(HabitsCompanion data) {
-    return HabitRow(
+  GoalRow copyWithCompanion(GoalsCompanion data) {
+    return GoalRow(
       id: data.id.present ? data.id.value : this.id,
-      name: data.name.present ? data.name.value : this.name,
-      type: data.type.present ? data.type.value : this.type,
+      period: data.period.present ? data.period.value : this.period,
       targetPages:
           data.targetPages.present ? data.targetPages.value : this.targetPages,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
-      archivedAt:
-          data.archivedAt.present ? data.archivedAt.value : this.archivedAt,
-      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
-      categoryId:
-          data.categoryId.present ? data.categoryId.value : this.categoryId,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
   }
 
   @override
   String toString() {
-    return (StringBuffer('HabitRow(')
+    return (StringBuffer('GoalRow(')
           ..write('id: $id, ')
-          ..write('name: $name, ')
-          ..write('type: $type, ')
+          ..write('period: $period, ')
           ..write('targetPages: $targetPages, ')
           ..write('createdAt: $createdAt, ')
-          ..write('archivedAt: $archivedAt, ')
-          ..write('sortOrder: $sortOrder, ')
-          ..write('categoryId: $categoryId')
+          ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, name, type, targetPages, createdAt,
-      archivedAt, sortOrder, categoryId);
+  int get hashCode =>
+      Object.hash(id, period, targetPages, createdAt, updatedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      (other is HabitRow &&
+      (other is GoalRow &&
           other.id == this.id &&
-          other.name == this.name &&
-          other.type == this.type &&
+          other.period == this.period &&
           other.targetPages == this.targetPages &&
           other.createdAt == this.createdAt &&
-          other.archivedAt == this.archivedAt &&
-          other.sortOrder == this.sortOrder &&
-          other.categoryId == this.categoryId);
+          other.updatedAt == this.updatedAt);
 }
 
-class HabitsCompanion extends UpdateCompanion<HabitRow> {
+class GoalsCompanion extends UpdateCompanion<GoalRow> {
   final Value<int> id;
-  final Value<String> name;
-  final Value<String> type;
-  final Value<int?> targetPages;
+  final Value<String> period;
+  final Value<int> targetPages;
   final Value<DateTime> createdAt;
-  final Value<DateTime?> archivedAt;
-  final Value<int> sortOrder;
-  final Value<int?> categoryId;
-  const HabitsCompanion({
+  final Value<DateTime> updatedAt;
+  const GoalsCompanion({
     this.id = const Value.absent(),
-    this.name = const Value.absent(),
-    this.type = const Value.absent(),
+    this.period = const Value.absent(),
     this.targetPages = const Value.absent(),
     this.createdAt = const Value.absent(),
-    this.archivedAt = const Value.absent(),
-    this.sortOrder = const Value.absent(),
-    this.categoryId = const Value.absent(),
+    this.updatedAt = const Value.absent(),
   });
-  HabitsCompanion.insert({
+  GoalsCompanion.insert({
     this.id = const Value.absent(),
-    required String name,
-    required String type,
-    this.targetPages = const Value.absent(),
+    required String period,
+    required int targetPages,
     required DateTime createdAt,
-    this.archivedAt = const Value.absent(),
-    this.sortOrder = const Value.absent(),
-    this.categoryId = const Value.absent(),
-  })  : name = Value(name),
-        type = Value(type),
-        createdAt = Value(createdAt);
-  static Insertable<HabitRow> custom({
+    required DateTime updatedAt,
+  })  : period = Value(period),
+        targetPages = Value(targetPages),
+        createdAt = Value(createdAt),
+        updatedAt = Value(updatedAt);
+  static Insertable<GoalRow> custom({
     Expression<int>? id,
-    Expression<String>? name,
-    Expression<String>? type,
+    Expression<String>? period,
     Expression<int>? targetPages,
     Expression<DateTime>? createdAt,
-    Expression<DateTime>? archivedAt,
-    Expression<int>? sortOrder,
-    Expression<int>? categoryId,
+    Expression<DateTime>? updatedAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
-      if (name != null) 'name': name,
-      if (type != null) 'type': type,
+      if (period != null) 'period': period,
       if (targetPages != null) 'target_pages': targetPages,
       if (createdAt != null) 'created_at': createdAt,
-      if (archivedAt != null) 'archived_at': archivedAt,
-      if (sortOrder != null) 'sort_order': sortOrder,
-      if (categoryId != null) 'category_id': categoryId,
+      if (updatedAt != null) 'updated_at': updatedAt,
     });
   }
 
-  HabitsCompanion copyWith(
+  GoalsCompanion copyWith(
       {Value<int>? id,
-      Value<String>? name,
-      Value<String>? type,
-      Value<int?>? targetPages,
+      Value<String>? period,
+      Value<int>? targetPages,
       Value<DateTime>? createdAt,
-      Value<DateTime?>? archivedAt,
-      Value<int>? sortOrder,
-      Value<int?>? categoryId}) {
-    return HabitsCompanion(
+      Value<DateTime>? updatedAt}) {
+    return GoalsCompanion(
       id: id ?? this.id,
-      name: name ?? this.name,
-      type: type ?? this.type,
+      period: period ?? this.period,
       targetPages: targetPages ?? this.targetPages,
       createdAt: createdAt ?? this.createdAt,
-      archivedAt: archivedAt ?? this.archivedAt,
-      sortOrder: sortOrder ?? this.sortOrder,
-      categoryId: categoryId ?? this.categoryId,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -1793,11 +1680,8 @@ class HabitsCompanion extends UpdateCompanion<HabitRow> {
     if (id.present) {
       map['id'] = Variable<int>(id.value);
     }
-    if (name.present) {
-      map['name'] = Variable<String>(name.value);
-    }
-    if (type.present) {
-      map['type'] = Variable<String>(type.value);
+    if (period.present) {
+      map['period'] = Variable<String>(period.value);
     }
     if (targetPages.present) {
       map['target_pages'] = Variable<int>(targetPages.value);
@@ -1805,29 +1689,20 @@ class HabitsCompanion extends UpdateCompanion<HabitRow> {
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
-    if (archivedAt.present) {
-      map['archived_at'] = Variable<DateTime>(archivedAt.value);
-    }
-    if (sortOrder.present) {
-      map['sort_order'] = Variable<int>(sortOrder.value);
-    }
-    if (categoryId.present) {
-      map['category_id'] = Variable<int>(categoryId.value);
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
     return map;
   }
 
   @override
   String toString() {
-    return (StringBuffer('HabitsCompanion(')
+    return (StringBuffer('GoalsCompanion(')
           ..write('id: $id, ')
-          ..write('name: $name, ')
-          ..write('type: $type, ')
+          ..write('period: $period, ')
           ..write('targetPages: $targetPages, ')
           ..write('createdAt: $createdAt, ')
-          ..write('archivedAt: $archivedAt, ')
-          ..write('sortOrder: $sortOrder, ')
-          ..write('categoryId: $categoryId')
+          ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
   }
@@ -3587,7 +3462,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $BooksTable books = $BooksTable(this);
   late final $ReadingEntriesTable readingEntries = $ReadingEntriesTable(this);
-  late final $HabitsTable habits = $HabitsTable(this);
+  late final $GoalsTable goals = $GoalsTable(this);
   late final $ReaderSettingsTable readerSettings = $ReaderSettingsTable(this);
   late final $ReaderControlsTable readerControls = $ReaderControlsTable(this);
   late final $BookmarksTable bookmarks = $BookmarksTable(this);
@@ -3597,7 +3472,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final BookDao bookDao = BookDao(this as AppDatabase);
   late final ReadingEntryDao readingEntryDao =
       ReadingEntryDao(this as AppDatabase);
-  late final HabitDao habitDao = HabitDao(this as AppDatabase);
+  late final GoalDao goalDao = GoalDao(this as AppDatabase);
   late final ReaderSettingsDao readerSettingsDao =
       ReaderSettingsDao(this as AppDatabase);
   late final ReaderControlsDao readerControlsDao =
@@ -3610,7 +3485,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => [
         books,
         readingEntries,
-        habits,
+        goals,
         readerSettings,
         readerControls,
         bookmarks,
@@ -4652,30 +4527,23 @@ typedef $$ReadingEntriesTableProcessedTableManager = ProcessedTableManager<
     (ReadingEntryRow, $$ReadingEntriesTableReferences),
     ReadingEntryRow,
     PrefetchHooks Function({bool bookId})>;
-typedef $$HabitsTableCreateCompanionBuilder = HabitsCompanion Function({
+typedef $$GoalsTableCreateCompanionBuilder = GoalsCompanion Function({
   Value<int> id,
-  required String name,
-  required String type,
-  Value<int?> targetPages,
+  required String period,
+  required int targetPages,
   required DateTime createdAt,
-  Value<DateTime?> archivedAt,
-  Value<int> sortOrder,
-  Value<int?> categoryId,
+  required DateTime updatedAt,
 });
-typedef $$HabitsTableUpdateCompanionBuilder = HabitsCompanion Function({
+typedef $$GoalsTableUpdateCompanionBuilder = GoalsCompanion Function({
   Value<int> id,
-  Value<String> name,
-  Value<String> type,
-  Value<int?> targetPages,
+  Value<String> period,
+  Value<int> targetPages,
   Value<DateTime> createdAt,
-  Value<DateTime?> archivedAt,
-  Value<int> sortOrder,
-  Value<int?> categoryId,
+  Value<DateTime> updatedAt,
 });
 
-class $$HabitsTableFilterComposer
-    extends Composer<_$AppDatabase, $HabitsTable> {
-  $$HabitsTableFilterComposer({
+class $$GoalsTableFilterComposer extends Composer<_$AppDatabase, $GoalsTable> {
+  $$GoalsTableFilterComposer({
     required super.$db,
     required super.$table,
     super.joinBuilder,
@@ -4685,11 +4553,8 @@ class $$HabitsTableFilterComposer
   ColumnFilters<int> get id => $composableBuilder(
       column: $table.id, builder: (column) => ColumnFilters(column));
 
-  ColumnFilters<String> get name => $composableBuilder(
-      column: $table.name, builder: (column) => ColumnFilters(column));
-
-  ColumnFilters<String> get type => $composableBuilder(
-      column: $table.type, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get period => $composableBuilder(
+      column: $table.period, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<int> get targetPages => $composableBuilder(
       column: $table.targetPages, builder: (column) => ColumnFilters(column));
@@ -4697,19 +4562,13 @@ class $$HabitsTableFilterComposer
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnFilters(column));
 
-  ColumnFilters<DateTime> get archivedAt => $composableBuilder(
-      column: $table.archivedAt, builder: (column) => ColumnFilters(column));
-
-  ColumnFilters<int> get sortOrder => $composableBuilder(
-      column: $table.sortOrder, builder: (column) => ColumnFilters(column));
-
-  ColumnFilters<int> get categoryId => $composableBuilder(
-      column: $table.categoryId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnFilters(column));
 }
 
-class $$HabitsTableOrderingComposer
-    extends Composer<_$AppDatabase, $HabitsTable> {
-  $$HabitsTableOrderingComposer({
+class $$GoalsTableOrderingComposer
+    extends Composer<_$AppDatabase, $GoalsTable> {
+  $$GoalsTableOrderingComposer({
     required super.$db,
     required super.$table,
     super.joinBuilder,
@@ -4719,11 +4578,8 @@ class $$HabitsTableOrderingComposer
   ColumnOrderings<int> get id => $composableBuilder(
       column: $table.id, builder: (column) => ColumnOrderings(column));
 
-  ColumnOrderings<String> get name => $composableBuilder(
-      column: $table.name, builder: (column) => ColumnOrderings(column));
-
-  ColumnOrderings<String> get type => $composableBuilder(
-      column: $table.type, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get period => $composableBuilder(
+      column: $table.period, builder: (column) => ColumnOrderings(column));
 
   ColumnOrderings<int> get targetPages => $composableBuilder(
       column: $table.targetPages, builder: (column) => ColumnOrderings(column));
@@ -4731,19 +4587,13 @@ class $$HabitsTableOrderingComposer
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnOrderings(column));
 
-  ColumnOrderings<DateTime> get archivedAt => $composableBuilder(
-      column: $table.archivedAt, builder: (column) => ColumnOrderings(column));
-
-  ColumnOrderings<int> get sortOrder => $composableBuilder(
-      column: $table.sortOrder, builder: (column) => ColumnOrderings(column));
-
-  ColumnOrderings<int> get categoryId => $composableBuilder(
-      column: $table.categoryId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+      column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
 }
 
-class $$HabitsTableAnnotationComposer
-    extends Composer<_$AppDatabase, $HabitsTable> {
-  $$HabitsTableAnnotationComposer({
+class $$GoalsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $GoalsTable> {
+  $$GoalsTableAnnotationComposer({
     required super.$db,
     required super.$table,
     super.joinBuilder,
@@ -4753,11 +4603,8 @@ class $$HabitsTableAnnotationComposer
   GeneratedColumn<int> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
-  GeneratedColumn<String> get name =>
-      $composableBuilder(column: $table.name, builder: (column) => column);
-
-  GeneratedColumn<String> get type =>
-      $composableBuilder(column: $table.type, builder: (column) => column);
+  GeneratedColumn<String> get period =>
+      $composableBuilder(column: $table.period, builder: (column) => column);
 
   GeneratedColumn<int> get targetPages => $composableBuilder(
       column: $table.targetPages, builder: (column) => column);
@@ -4765,77 +4612,59 @@ class $$HabitsTableAnnotationComposer
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 
-  GeneratedColumn<DateTime> get archivedAt => $composableBuilder(
-      column: $table.archivedAt, builder: (column) => column);
-
-  GeneratedColumn<int> get sortOrder =>
-      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
-
-  GeneratedColumn<int> get categoryId => $composableBuilder(
-      column: $table.categoryId, builder: (column) => column);
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
 }
 
-class $$HabitsTableTableManager extends RootTableManager<
+class $$GoalsTableTableManager extends RootTableManager<
     _$AppDatabase,
-    $HabitsTable,
-    HabitRow,
-    $$HabitsTableFilterComposer,
-    $$HabitsTableOrderingComposer,
-    $$HabitsTableAnnotationComposer,
-    $$HabitsTableCreateCompanionBuilder,
-    $$HabitsTableUpdateCompanionBuilder,
-    (HabitRow, BaseReferences<_$AppDatabase, $HabitsTable, HabitRow>),
-    HabitRow,
+    $GoalsTable,
+    GoalRow,
+    $$GoalsTableFilterComposer,
+    $$GoalsTableOrderingComposer,
+    $$GoalsTableAnnotationComposer,
+    $$GoalsTableCreateCompanionBuilder,
+    $$GoalsTableUpdateCompanionBuilder,
+    (GoalRow, BaseReferences<_$AppDatabase, $GoalsTable, GoalRow>),
+    GoalRow,
     PrefetchHooks Function()> {
-  $$HabitsTableTableManager(_$AppDatabase db, $HabitsTable table)
+  $$GoalsTableTableManager(_$AppDatabase db, $GoalsTable table)
       : super(TableManagerState(
           db: db,
           table: table,
           createFilteringComposer: () =>
-              $$HabitsTableFilterComposer($db: db, $table: table),
+              $$GoalsTableFilterComposer($db: db, $table: table),
           createOrderingComposer: () =>
-              $$HabitsTableOrderingComposer($db: db, $table: table),
+              $$GoalsTableOrderingComposer($db: db, $table: table),
           createComputedFieldComposer: () =>
-              $$HabitsTableAnnotationComposer($db: db, $table: table),
+              $$GoalsTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback: ({
             Value<int> id = const Value.absent(),
-            Value<String> name = const Value.absent(),
-            Value<String> type = const Value.absent(),
-            Value<int?> targetPages = const Value.absent(),
+            Value<String> period = const Value.absent(),
+            Value<int> targetPages = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
-            Value<DateTime?> archivedAt = const Value.absent(),
-            Value<int> sortOrder = const Value.absent(),
-            Value<int?> categoryId = const Value.absent(),
+            Value<DateTime> updatedAt = const Value.absent(),
           }) =>
-              HabitsCompanion(
+              GoalsCompanion(
             id: id,
-            name: name,
-            type: type,
+            period: period,
             targetPages: targetPages,
             createdAt: createdAt,
-            archivedAt: archivedAt,
-            sortOrder: sortOrder,
-            categoryId: categoryId,
+            updatedAt: updatedAt,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
-            required String name,
-            required String type,
-            Value<int?> targetPages = const Value.absent(),
+            required String period,
+            required int targetPages,
             required DateTime createdAt,
-            Value<DateTime?> archivedAt = const Value.absent(),
-            Value<int> sortOrder = const Value.absent(),
-            Value<int?> categoryId = const Value.absent(),
+            required DateTime updatedAt,
           }) =>
-              HabitsCompanion.insert(
+              GoalsCompanion.insert(
             id: id,
-            name: name,
-            type: type,
+            period: period,
             targetPages: targetPages,
             createdAt: createdAt,
-            archivedAt: archivedAt,
-            sortOrder: sortOrder,
-            categoryId: categoryId,
+            updatedAt: updatedAt,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
@@ -4844,17 +4673,17 @@ class $$HabitsTableTableManager extends RootTableManager<
         ));
 }
 
-typedef $$HabitsTableProcessedTableManager = ProcessedTableManager<
+typedef $$GoalsTableProcessedTableManager = ProcessedTableManager<
     _$AppDatabase,
-    $HabitsTable,
-    HabitRow,
-    $$HabitsTableFilterComposer,
-    $$HabitsTableOrderingComposer,
-    $$HabitsTableAnnotationComposer,
-    $$HabitsTableCreateCompanionBuilder,
-    $$HabitsTableUpdateCompanionBuilder,
-    (HabitRow, BaseReferences<_$AppDatabase, $HabitsTable, HabitRow>),
-    HabitRow,
+    $GoalsTable,
+    GoalRow,
+    $$GoalsTableFilterComposer,
+    $$GoalsTableOrderingComposer,
+    $$GoalsTableAnnotationComposer,
+    $$GoalsTableCreateCompanionBuilder,
+    $$GoalsTableUpdateCompanionBuilder,
+    (GoalRow, BaseReferences<_$AppDatabase, $GoalsTable, GoalRow>),
+    GoalRow,
     PrefetchHooks Function()>;
 typedef $$ReaderSettingsTableCreateCompanionBuilder = ReaderSettingsCompanion
     Function({
@@ -5997,8 +5826,8 @@ class $AppDatabaseManager {
       $$BooksTableTableManager(_db, _db.books);
   $$ReadingEntriesTableTableManager get readingEntries =>
       $$ReadingEntriesTableTableManager(_db, _db.readingEntries);
-  $$HabitsTableTableManager get habits =>
-      $$HabitsTableTableManager(_db, _db.habits);
+  $$GoalsTableTableManager get goals =>
+      $$GoalsTableTableManager(_db, _db.goals);
   $$ReaderSettingsTableTableManager get readerSettings =>
       $$ReaderSettingsTableTableManager(_db, _db.readerSettings);
   $$ReaderControlsTableTableManager get readerControls =>

@@ -10,7 +10,6 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:read_log/core/database/daos/reading_entry_dao.dart';
 import 'package:read_log/core/di/locator.dart';
 import 'package:read_log/core/fb2/fb2_document.dart';
 import 'package:read_log/core/notifications/reminder_scheduler.dart';
@@ -23,12 +22,6 @@ import 'package:read_log/features/books/domain/book_repository.dart';
 import 'package:read_log/features/books/presentation/cubit/book_reminder_cubit.dart';
 import 'package:read_log/features/books/presentation/cubit/bookshelf_cubit.dart';
 import 'package:read_log/features/books/presentation/cubit/import_cubit.dart';
-import 'package:read_log/features/habits/domain/habit.dart';
-import 'package:read_log/features/habits/domain/habit_day.dart';
-import 'package:read_log/features/habits/domain/habit_repository.dart';
-import 'package:read_log/features/habits/presentation/cubit/habit_detail_cubit.dart';
-import 'package:read_log/features/habits/presentation/cubit/habit_form_cubit.dart';
-import 'package:read_log/features/habits/presentation/cubit/habits_cubit.dart';
 import 'package:read_log/features/reader/domain/bookmarks_repository.dart';
 import 'package:read_log/features/reader/domain/reader_book.dart';
 import 'package:read_log/features/reader/domain/reader_controls_config.dart';
@@ -38,6 +31,8 @@ import 'package:read_log/features/reader/domain/reader_settings.dart';
 import 'package:read_log/features/reader/domain/reader_settings_store.dart';
 import 'package:read_log/features/reader/presentation/cubit/reader_cubit.dart';
 import 'package:read_log/features/statistics/domain/statistics_repository.dart';
+import 'package:read_log/features/statistics/domain/goal.dart';
+import 'package:read_log/features/statistics/presentation/cubit/goal_cubit.dart';
 import 'package:read_log/features/statistics/presentation/cubit/statistics_cubit.dart';
 import 'package:read_log/features/statistics/presentation/cubit/today_total_cubit.dart';
 import 'package:mocktail/mocktail.dart';
@@ -51,22 +46,16 @@ class MockDi {
   MockDi({
     required this.bookRepo,
     required this.statsRepo,
-    required this.habitRepo,
-    required this.entryDao,
     required this.allBooks,
     required this.activeBooks,
     required this.finishedBooks,
     required this.todayTotal,
     required this.streak,
-    required this.activeHabits,
-    required this.habitTotals,
     required this.backupService,
   });
 
   final MockBookRepository bookRepo;
   final MockStatisticsRepository statsRepo;
-  final MockHabitRepository habitRepo;
-  final MockReadingEntryDao entryDao;
 
   /// The single `watchAllBooks` stream the [BookshelfCubit] subscribes to
   /// (Eng C9): seed it to drive the 3-shelf library in shell/router tests.
@@ -77,14 +66,6 @@ class MockDi {
   final StreamController<List<Book>> finishedBooks;
   final StreamController<int> todayTotal;
   final StreamController<int> streak;
-
-  /// The Habits tab's active-habit list stream (seeded empty so the shell's
-  /// Habits tab renders its empty state without a real DB).
-  final StreamController<List<Habit>> activeHabits;
-
-  /// The **one** shared per-day-totals stream the [HabitsCubit] subscribes to
-  /// (P-1) — driven by tests, never a real Drift query.
-  final StreamController<List<DatePagesRow>> habitTotals;
 
   /// Mock backing the `/settings` route's [BackupCubit]. Stubbed so export /
   /// import complete instantly — a REAL Drift service would hang `testWidgets`
@@ -98,8 +79,6 @@ class MockDi {
     await finishedBooks.close();
     await todayTotal.close();
     await streak.close();
-    await activeHabits.close();
-    await habitTotals.close();
   }
 }
 
@@ -114,19 +93,14 @@ DateTime mockToday() => DateTime(2026, 6, 1, 9);
 MockDi registerMockDi({
   List<Book> books = const [],
   Book? getBook,
-  Habit? getHabit,
 }) {
   final bookRepo = MockBookRepository();
   final statsRepo = MockStatisticsRepository();
-  final habitRepo = MockHabitRepository();
-  final entryDao = MockReadingEntryDao();
   final allBooks = StreamController<List<Book>>.broadcast();
   final activeBooks = StreamController<List<Book>>.broadcast();
   final finishedBooks = StreamController<List<Book>>.broadcast();
   final todayTotal = StreamController<int>.broadcast();
   final streak = StreamController<int>.broadcast();
-  final activeHabits = StreamController<List<Habit>>.broadcast();
-  final habitTotals = StreamController<List<DatePagesRow>>.broadcast();
 
   // ---- BookRepository -------------------------------------------------------
   when(bookRepo.watchAllBooks).thenAnswer((_) => allBooks.stream);
@@ -160,6 +134,14 @@ MockDi registerMockDi({
   when(() => statsRepo.breakdownForPeriod(any(), anchor: any(named: 'anchor')))
       .thenAnswer((_) async => const <BookPages>[]);
   when(() => statsRepo.currentStreak(any())).thenAnswer((_) async => 0);
+  // The reading goal (Stage 3): no goal set by default → the calendar renders
+  // counts with no marks. The StatisticsCubit + GoalCubit both watch this.
+  when(() => statsRepo.watchDailyGoal())
+      .thenAnswer((_) => Stream<Goal?>.value(null));
+  when(() => statsRepo.setDailyGoal(any()))
+      .thenAnswer((_) async => const Result.success(null));
+  when(() => statsRepo.clearDailyGoal())
+      .thenAnswer((_) async => const Result.success(null));
 
   // ---- ReaderRepository + ReaderSettingsStore (sp-r6 /reader/:id) -----------
   // Seeded so the /reader/:id route builds; the parse seam is a fake document so
@@ -202,33 +184,6 @@ MockDi registerMockDi({
   // carries bookmarks: [] / highlights: []); every write is a no-op stub.
   final bookmarksRepo = stubbedBookmarksRepository();
 
-  // ---- HabitRepository + ReadingEntryDao (Habits tab + detail/edit) ---------
-  // Seeded so the shell's Habits tab renders (empty list → empty state). The
-  // ONE shared per-day totals stream (P-1) is the entryDao's; seed it empty.
-  // [getHabit] resolves a single habit for the detail/edit routes; its derived
-  // read-paths are stubbed inert so the detail page renders without a real DB.
-  when(habitRepo.watchActiveHabits).thenAnswer((_) => activeHabits.stream);
-  when(() => entryDao.watchSumByDateInRange(any(), any()))
-      .thenAnswer((_) => habitTotals.stream);
-  when(() => habitRepo.getHabit(any())).thenAnswer((_) async => getHabit);
-  when(() => habitRepo.watchHabit(any()))
-      .thenAnswer((_) => Stream<Habit?>.value(getHabit));
-  when(
-    () => habitRepo.watchHistory(
-      any(),
-      any(),
-      categoryId: any(named: 'categoryId'),
-    ),
-  ).thenAnswer((_) => Stream<List<HabitDay>>.value(const []));
-  when(
-    () => habitRepo.watchCurrentStreak(
-      any(),
-      categoryId: any(named: 'categoryId'),
-    ),
-  ).thenAnswer((_) => Stream<int>.value(0));
-  when(() => habitRepo.bestStreak(any(), categoryId: any(named: 'categoryId')))
-      .thenAnswer((_) async => 0);
-
   // ---- Cubits (same shapes as locator.dart) ---------------------------------
   getIt
     ..registerLazySingleton<BookRepository>(() => bookRepo)
@@ -253,7 +208,18 @@ MockDi registerMockDi({
       ),
     )
     ..registerFactory<StatisticsCubit>(
-      () => StatisticsCubit(getIt<StatisticsRepository>(), clock: mockToday),
+      () => StatisticsCubit(
+        getIt<StatisticsRepository>(),
+        clock: mockToday,
+        // No real Timer / WidgetsBinding observer in widget tests (mirror the
+        // TodayTotalCubit seam below).
+        scheduler: noopMidnightScheduler,
+        observeLifecycle: false,
+      ),
+    )
+    // The goal-setup sheet cubit (Stage 3): watches/sets/clears the daily goal.
+    ..registerFactory<GoalCubit>(
+      () => GoalCubit(getIt<StatisticsRepository>()),
     )
     // The reader cubit (sp-r6): a factory over the mock reader interfaces, with
     // a fake parse runner (an empty document) so widget tests never spawn an
@@ -288,32 +254,6 @@ MockDi registerMockDi({
         scheduler: noopMidnightScheduler,
       ),
       dispose: (cubit) => cubit.close(),
-    )
-    // ---- Habits cubits (same shapes as locator.dart) ------------------------
-    ..registerLazySingleton<HabitRepository>(() => habitRepo)
-    ..registerLazySingleton<ReadingEntryDao>(() => entryDao)
-    ..registerFactory<HabitsCubit>(
-      () => HabitsCubit(
-        getIt<HabitRepository>(),
-        getIt<ReadingEntryDao>(),
-        clock: mockToday,
-        scheduler: noopMidnightScheduler,
-      ),
-    )
-    ..registerFactoryParam<HabitFormCubit, Habit?, void>(
-      (editing, _) => HabitFormCubit(
-        getIt<HabitRepository>(),
-        editing: editing,
-        clock: mockToday,
-      ),
-    )
-    ..registerFactoryParam<HabitDetailCubit, Habit, void>(
-      (habit, _) => HabitDetailCubit(
-        getIt<HabitRepository>(),
-        habit,
-        clock: mockToday,
-        scheduler: noopMidnightScheduler,
-      ),
     );
 
   // ---- Backup (SP-10): MOCK service so /settings renders without a real DB --
@@ -331,15 +271,11 @@ MockDi registerMockDi({
   return MockDi(
     bookRepo: bookRepo,
     statsRepo: statsRepo,
-    habitRepo: habitRepo,
-    entryDao: entryDao,
     allBooks: allBooks,
     activeBooks: activeBooks,
     finishedBooks: finishedBooks,
     todayTotal: todayTotal,
     streak: streak,
-    activeHabits: activeHabits,
-    habitTotals: habitTotals,
     backupService: backupService,
   );
 }

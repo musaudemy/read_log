@@ -1,13 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../core/di/locator.dart';
 import '../features/backup/presentation/settings_page.dart';
 import '../features/books/presentation/pages/book_detail_page.dart';
-import '../features/habits/domain/habit.dart';
-import '../features/habits/domain/habit_repository.dart';
-import '../features/habits/presentation/pages/habit_detail_page.dart';
-import '../features/habits/presentation/pages/habit_form_page.dart';
 import '../features/reader/presentation/pages/reader_page.dart';
 import 'home_shell.dart';
 import 'not_found_page.dart';
@@ -23,14 +18,6 @@ abstract final class Routes {
   /// route — books are added only via the FB2 import funnel (sp-r5).
   static String bookDetail(int id) => '/book/$id';
 
-  static const String habitNew = '/habit/new';
-
-  /// `/habit/:id` — habit detail. Build with [habitDetail].
-  static String habitDetail(int id) => '/habit/$id';
-
-  /// `/habit/:id/edit` — edit form. Build with [habitEdit].
-  static String habitEdit(int id) => '/habit/$id/edit';
-
   /// `/reader/:id` — the FB2 reader for a book. Build with [reader].
   static String reader(int id) => '/reader/$id';
 
@@ -44,7 +31,7 @@ abstract final class Routes {
 
 /// Builds the app's [GoRouter].
 ///
-/// A shallow declarative tree (SP-07): the home [HomeShell] (Books/Habits/Stats
+/// A shallow declarative tree (SP-07): the home [HomeShell] (Books/Tracking
 /// tabs) plus pushed routes for `/book/:id` (read-only detail), `/reader/:id`
 /// and `/settings`. Per-screen feature cubits are created inside each page from
 /// get_it; the app-wide today-total is provided once above the shell.
@@ -78,29 +65,6 @@ GoRouter buildRouter({
         },
       ),
       GoRoute(
-        path: '/habit/new',
-        name: 'habitNew',
-        builder: (context, state) => const HabitFormPage(),
-      ),
-      GoRoute(
-        path: '/habit/:id',
-        name: 'habitDetail',
-        builder: (context, state) {
-          final id = int.tryParse(state.pathParameters['id'] ?? '');
-          if (id == null) return const NotFoundPage();
-          return HabitDetailPage(habitId: id);
-        },
-      ),
-      GoRoute(
-        path: '/habit/:id/edit',
-        name: 'habitEdit',
-        builder: (context, state) {
-          final id = int.tryParse(state.pathParameters['id'] ?? '');
-          if (id == null) return const NotFoundPage();
-          return _HabitEditLoader(habitId: id);
-        },
-      ),
-      GoRoute(
         path: '/reader/:id',
         name: 'reader',
         builder: (context, state) {
@@ -125,30 +89,4 @@ GoRouter buildRouter({
     // Any unmatched path → friendly 404 (TC-WID-ROUTE-002), never a red screen.
     errorBuilder: (context, state) => const NotFoundPage(),
   );
-}
-
-/// Resolves a [Habit] by id for the edit route, then renders the
-/// [HabitFormPage] seeded with it (mirrors [_BookEditLoader]). A missing habit
-/// (deleted) shows the not-found screen rather than crashing.
-class _HabitEditLoader extends StatelessWidget {
-  const _HabitEditLoader({required this.habitId});
-
-  final int habitId;
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<Habit?>(
-      future: getIt<HabitRepository>().getHabit(habitId),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
-        }
-        final habit = snapshot.data;
-        if (habit == null) return const NotFoundPage();
-        return HabitFormPage(editing: habit);
-      },
-    );
-  }
 }

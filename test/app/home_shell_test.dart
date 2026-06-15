@@ -1,15 +1,16 @@
-// HomeShell widget specs — test-specs §6.4:
+// HomeShell widget specs — test-specs §1.1 (TC-G-NAV-001):
 //   TC-WID-SHELL-001  app bar shows the today-total as a NON-interactive label
 //                     ("N" + "pages today"; 0 reads intentionally)
 //   TC-WID-SHELL-002  the app-bar today-total updates LIVE when the cubit emits
-//   TC-WID-NAV-001    the NavigationBar switches Books <-> Stats; FAB on Books
-//                     pushes /book/new
+//   TC-G-NAV-001      the shell shows exactly 2 tabs (Books | Tracking) and the
+//                     NavigationBar switches Books <-> Tracking; FAB on Books
+//                     runs the import funnel
 //
-// The shell reads its cubits from get_it (BooksCubit / StatisticsCubit factories
-// + the app-wide TodayTotalCubit lazy singleton). Here get_it is configured with
-// MOCK repositories whose reactive sources are test-owned StreamControllers, so
-// the today-total can be driven deterministically (40 -> 50) and both tabs
-// render their (empty) bodies without a real database.
+// The shell reads its cubits from get_it (BookshelfCubit / StatisticsCubit
+// factories + the app-wide TodayTotalCubit lazy singleton). Here get_it is
+// configured with MOCK repositories whose reactive sources are test-owned
+// StreamControllers, so the today-total can be driven deterministically
+// (40 -> 50) and both tabs render their (empty) bodies without a real database.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -17,16 +18,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:read_log/app/home_shell.dart';
-import 'package:read_log/core/database/daos/reading_entry_dao.dart';
 import 'package:read_log/core/di/locator.dart';
 import 'package:read_log/features/books/domain/book.dart';
 import 'package:read_log/features/books/domain/book_repository.dart';
 import 'package:read_log/features/books/presentation/cubit/bookshelf_cubit.dart';
 import 'package:read_log/features/books/presentation/cubit/import_cubit.dart';
-import 'package:read_log/features/habits/domain/habit.dart';
-import 'package:read_log/features/habits/domain/habit_repository.dart';
-import 'package:read_log/features/habits/presentation/cubit/habits_cubit.dart';
+import 'package:read_log/features/statistics/domain/goal.dart';
 import 'package:read_log/features/statistics/domain/statistics_repository.dart';
+import 'package:read_log/features/statistics/presentation/cubit/goal_cubit.dart';
 import 'package:read_log/features/statistics/presentation/cubit/statistics_cubit.dart';
 import 'package:read_log/features/statistics/presentation/cubit/today_total_cubit.dart';
 
@@ -36,15 +35,11 @@ import '../helpers/noop_scheduler.dart';
 void main() {
   late MockBookRepository bookRepo;
   late MockStatisticsRepository statsRepo;
-  late MockHabitRepository habitRepo;
-  late MockReadingEntryDao entryDao;
   late StreamController<List<Book>> allBooks;
   late StreamController<List<Book>> activeBooks;
   late StreamController<List<Book>> finishedBooks;
   late StreamController<int> todayTotal;
   late StreamController<int> streak;
-  late StreamController<List<Habit>> activeHabits;
-  late StreamController<List<DatePagesRow>> habitTotals;
 
   // A fixed clock so "today" is deterministic for the cubits under test.
   DateTime fixedNow() => DateTime(2026, 6, 1, 9);
@@ -54,26 +49,17 @@ void main() {
   setUp(() async {
     bookRepo = MockBookRepository();
     statsRepo = MockStatisticsRepository();
-    habitRepo = MockHabitRepository();
-    entryDao = MockReadingEntryDao();
     allBooks = StreamController<List<Book>>.broadcast();
     activeBooks = StreamController<List<Book>>.broadcast();
     finishedBooks = StreamController<List<Book>>.broadcast();
     todayTotal = StreamController<int>.broadcast();
     streak = StreamController<int>.broadcast();
-    activeHabits = StreamController<List<Habit>>.broadcast();
-    habitTotals = StreamController<List<DatePagesRow>>.broadcast();
 
     // ---- BookRepository: empty library (Books tab shows its empty state) -----
     when(bookRepo.watchAllBooks).thenAnswer((_) => allBooks.stream);
     when(bookRepo.watchActiveBooks).thenAnswer((_) => activeBooks.stream);
     when(bookRepo.watchFinishedBooks).thenAnswer((_) => finishedBooks.stream);
     when(() => bookRepo.coverPath(any())).thenAnswer((_) async => null);
-
-    // ---- HabitRepository + ReadingEntryDao: empty (Habits tab empty state) ---
-    when(habitRepo.watchActiveHabits).thenAnswer((_) => activeHabits.stream);
-    when(() => entryDao.watchSumByDateInRange(any(), any()))
-        .thenAnswer((_) => habitTotals.stream);
 
     // ---- StatisticsRepository: controllable today-total; empty period -------
     when(() => statsRepo.watchTodayTotal(any()))
@@ -88,14 +74,15 @@ void main() {
       () => statsRepo.breakdownForPeriod(any(), anchor: any(named: 'anchor')),
     ).thenAnswer((_) async => const <BookPages>[]);
     when(() => statsRepo.currentStreak(any())).thenAnswer((_) async => 0);
+    // The reading goal (Stage 3): no goal set → the calendar renders no marks.
+    when(() => statsRepo.watchDailyGoal())
+        .thenAnswer((_) => Stream<Goal?>.value(null));
 
     // ---- get_it: cubits over the mock repos (mirrors locator.dart shapes) ---
     await getIt.reset();
     getIt
       ..registerLazySingleton<BookRepository>(() => bookRepo)
       ..registerLazySingleton<StatisticsRepository>(() => statsRepo)
-      ..registerLazySingleton<HabitRepository>(() => habitRepo)
-      ..registerLazySingleton<ReadingEntryDao>(() => entryDao)
       ..registerFactory<BookshelfCubit>(
         () => BookshelfCubit(getIt<BookRepository>()),
       )
@@ -103,15 +90,16 @@ void main() {
         () => ImportCubit(getIt<BookRepository>(), pick: () async => null),
       )
       ..registerFactory<StatisticsCubit>(
-        () => StatisticsCubit(getIt<StatisticsRepository>(), clock: fixedNow),
-      )
-      ..registerFactory<HabitsCubit>(
-        () => HabitsCubit(
-          getIt<HabitRepository>(),
-          getIt<ReadingEntryDao>(),
+        () => StatisticsCubit(
+          getIt<StatisticsRepository>(),
           clock: fixedNow,
+          // No real midnight Timer / lifecycle observer in widget tests.
           scheduler: noopMidnightScheduler,
+          observeLifecycle: false,
         ),
+      )
+      ..registerFactory<GoalCubit>(
+        () => GoalCubit(getIt<StatisticsRepository>()),
       )
       ..registerLazySingleton<TodayTotalCubit>(
         () => TodayTotalCubit(
@@ -131,8 +119,6 @@ void main() {
     await finishedBooks.close();
     await todayTotal.close();
     await streak.close();
-    await activeHabits.close();
-    await habitTotals.close();
   });
 
   // Pumps the shell inside a real GoRouter so context.push (FAB, Settings) and
@@ -169,8 +155,6 @@ void main() {
     activeBooks.add(const []);
     finishedBooks.add(const []);
     streak.add(0);
-    activeHabits.add(const []);
-    habitTotals.add(const []);
     todayTotal.add(todayTotalValue);
     await tester.pumpAndSettle();
   }
@@ -242,8 +226,25 @@ void main() {
     });
   });
 
-  group('TC-WID-NAV-001 — tabs + FAB', () {
-    testWidgets('NavigationBar switches Books <-> Stats', (tester) async {
+  group('TC-G-NAV-001 — 2 tabs (Books | Tracking) + FAB', () {
+    testWidgets('TC-G-NAV-001a — shell shows exactly 2 tabs: Books · Tracking',
+        (tester) async {
+      await pumpShell(tester);
+      todayTotal.add(0);
+      await tester.pumpAndSettle();
+
+      // Exactly two destinations, both keyed; the old Habits/Stats keys are gone.
+      final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+      expect(navBar.destinations.length, 2);
+      expect(find.byKey(const Key('tab_books')), findsOneWidget);
+      expect(find.byKey(const Key('tab_tracking')), findsOneWidget);
+      expect(find.byKey(const Key('tab_habits')), findsNothing);
+      expect(find.byKey(const Key('tab_stats')), findsNothing);
+    });
+
+    testWidgets(
+        'TC-G-NAV-001b — NavigationBar switches Books <-> Tracking; FAB on Books',
+        (tester) async {
       await pumpShell(tester);
       todayTotal.add(0);
       await tester.pumpAndSettle();
@@ -264,18 +265,22 @@ void main() {
         findsOneWidget,
       );
 
-      // Switch to Stats (now the 3rd destination — index 2, Habits is 1).
-      await tester.tap(find.byKey(const Key('tab_stats')));
+      // Switch to Tracking (now the 2nd destination — index 1).
+      await tester.tap(find.byKey(const Key('tab_tracking')));
       await tester.pumpAndSettle();
 
-      // Now the nav bar reflects Stats and the Books import affordance is gone.
-      expect(selectedIndex(), 2);
+      // Now the nav bar reflects Tracking and the Books import affordance is gone.
+      expect(selectedIndex(), 1);
       expect(
         find.byKey(const Key('import_book_fab')).hitTestable(),
         findsNothing,
       );
-      // The Stats content (its empty-state copy) is reachable.
-      expect(find.text('Log some pages to see your stats.'), findsWidgets);
+      // The Tracking analytics body is reachable. With no reading the Day view
+      // renders the real all-zero month calendar (D-EMPTY) — NOT an empty-state
+      // placeholder — so the period navigator + calendar grid are present.
+      expect(find.byKey(const Key('period_navigator')), findsWidgets);
+      expect(find.byKey(const Key('month_calendar_grid')), findsWidgets);
+      expect(find.text('Log some pages to see your stats.'), findsNothing);
 
       // Switch back to Books.
       await tester.tap(find.byKey(const Key('tab_books')));
@@ -285,44 +290,6 @@ void main() {
         find.byKey(const Key('import_book_fab')).hitTestable(),
         findsOneWidget,
       );
-    });
-
-    testWidgets(
-        'TC-HWID-TAB-001 — Books | Habits | Stats; tapping Habits shows '
-        'HabitsPage; no habit status on the app bar', (tester) async {
-      await pumpShell(tester);
-      todayTotal.add(0);
-      await tester.pumpAndSettle();
-
-      int selectedIndex() => tester
-          .widget<NavigationBar>(find.byType(NavigationBar))
-          .selectedIndex;
-
-      // All three destinations present in order, with the Habits tab key.
-      expect(find.byKey(const Key('tab_books')), findsOneWidget);
-      expect(find.byKey(const Key('tab_habits')), findsOneWidget);
-      expect(find.byKey(const Key('tab_stats')), findsOneWidget);
-
-      // Switch to the 2nd destination (Habits, index 1).
-      await tester.tap(find.byKey(const Key('tab_habits')));
-      await tester.pumpAndSettle();
-      expect(selectedIndex(), 1);
-
-      // The Habits tab body is shown (its empty-state copy + add-habit FAB).
-      expect(find.text('Add your first reading habit'), findsWidgets);
-      expect(
-        find.byKey(const Key('add_habit_fab')).hitTestable(),
-        findsOneWidget,
-      );
-      // The Books import affordance is no longer on top.
-      expect(
-        find.byKey(const Key('import_book_fab')).hitTestable(),
-        findsNothing,
-      );
-
-      // No habit-status indicator on the app bar — the headline stays the
-      // today-total label only (user pick). The app bar still shows "0".
-      expect(find.byKey(const Key('app_bar_today_total')), findsWidgets);
     });
 
     testWidgets(

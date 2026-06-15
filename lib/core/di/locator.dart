@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 import '../database/app_database.dart';
 import '../database/daos/book_dao.dart';
 import '../database/daos/bookmarks_dao.dart';
-import '../database/daos/habit_dao.dart';
+import '../database/daos/goal_dao.dart';
 import '../database/daos/reader_controls_dao.dart';
 import '../database/daos/reader_settings_dao.dart';
 import '../database/daos/reading_entry_dao.dart';
@@ -23,12 +23,6 @@ import '../../features/books/domain/book_repository.dart';
 import '../../features/books/presentation/cubit/book_reminder_cubit.dart';
 import '../../features/books/presentation/cubit/bookshelf_cubit.dart';
 import '../../features/books/presentation/cubit/import_cubit.dart';
-import '../../features/habits/data/habit_repository_impl.dart';
-import '../../features/habits/domain/habit.dart';
-import '../../features/habits/domain/habit_repository.dart';
-import '../../features/habits/presentation/cubit/habit_detail_cubit.dart';
-import '../../features/habits/presentation/cubit/habit_form_cubit.dart';
-import '../../features/habits/presentation/cubit/habits_cubit.dart';
 import '../../features/reader/data/bookmarks_repository_impl.dart';
 import '../../features/reader/data/reader_controls_store_impl.dart';
 import '../../features/reader/data/reader_repository_impl.dart';
@@ -40,6 +34,7 @@ import '../../features/reader/domain/reader_settings_store.dart';
 import '../../features/reader/presentation/cubit/reader_cubit.dart';
 import '../../features/statistics/data/statistics_repository_impl.dart';
 import '../../features/statistics/domain/statistics_repository.dart';
+import '../../features/statistics/presentation/cubit/goal_cubit.dart';
 import '../../features/statistics/presentation/cubit/statistics_cubit.dart';
 import '../../features/statistics/presentation/cubit/today_total_cubit.dart';
 
@@ -182,7 +177,7 @@ void registerDatabaseDependencies(
     ..registerLazySingleton<ReadingEntryDao>(
       () => getIt<AppDatabase>().readingEntryDao,
     )
-    ..registerLazySingleton<HabitDao>(() => getIt<AppDatabase>().habitDao)
+    ..registerLazySingleton<GoalDao>(() => getIt<AppDatabase>().goalDao)
     ..registerLazySingleton<ReaderSettingsDao>(
       () => getIt<AppDatabase>().readerSettingsDao,
     )
@@ -204,17 +199,12 @@ void registerDatabaseDependencies(
         clock: nowFn,
       ),
     )
-    ..registerLazySingleton<HabitRepository>(
-      () => HabitRepositoryImpl(
-        getIt<HabitDao>(),
-        getIt<ReadingEntryDao>(),
-        clock: nowFn,
-      ),
-    )
     ..registerLazySingleton<StatisticsRepository>(
       () => StatisticsRepositoryImpl(
         getIt<BookDao>(),
         getIt<ReadingEntryDao>(),
+        getIt<GoalDao>(),
+        clock: nowFn,
       ),
     )
     // ---- Reader (sp-r6) ---------------------------------------------------
@@ -296,9 +286,20 @@ void registerDatabaseDependencies(
       dispose: (cubit) => cubit.close(),
     )
     // The stats screen cubit: a FACTORY (fresh per route). Anchored on the
-    // app-wide clock so its day/week/month range matches "today".
+    // app-wide clock so its day/week/month range matches "today"; shares the
+    // SAME next-midnight scheduler seam as the headline so the calendar marks /
+    // streak re-anchor at midnight without a bespoke Timer (AC-G8).
     ..registerFactory<StatisticsCubit>(
-      () => StatisticsCubit(getIt<StatisticsRepository>(), clock: nowFn),
+      () => StatisticsCubit(
+        getIt<StatisticsRepository>(),
+        clock: nowFn,
+        scheduler: todayTotalScheduler ?? scheduleWithRealTimer,
+      ),
+    )
+    // The goal setup sheet cubit: a FACTORY (fresh per sheet). Watches/sets/
+    // clears the single daily goal over the existing StatisticsRepository.
+    ..registerFactory<GoalCubit>(
+      () => GoalCubit(getIt<StatisticsRepository>()),
     )
     // The reader cubit: a FACTORY (fresh per /reader/:id route). Uses the
     // app-wide clock as its bookmark-persist-throttle seam (no hidden now()).
@@ -312,46 +313,13 @@ void registerDatabaseDependencies(
         // volume/tap action maps.
         controlsStore: getIt<ReaderControlsStore>(),
         // The exit-commit drives the **unchanged** updateCurrentPage engine
-        // (AC-NF5) so a reader close updates the headline / streak / habits
+        // (AC-NF5) so a reader close updates the headline / streak / goal marks
         // (AC-R16) — the reader is a new caller, not new math.
         bookRepository: getIt<BookRepository>(),
         // The bookmarks + highlights seam (Epic C / ADR-C2/C3) — interface-typed;
         // writes only the bookmarks/highlights tables, never Books.* (AC-C7).
         bookmarksRepository: getIt<BookmarksRepository>(),
         clock: nowFn,
-      ),
-    )
-    // ---- Habits feature cubits (factories — fresh per screen) -------------
-    // The Habits tab list. Takes the ReadingEntryDao directly so it owns the
-    // ONE shared per-day-totals subscription for the list window (P-1 — it
-    // applies each habit's isMet in-memory, not one DAO stream per tile). Uses
-    // the app-wide clock + the same next-midnight scheduler seam as
-    // TodayTotalCubit so the grid/streak roll at midnight without a duplicated
-    // Timer.
-    ..registerFactory<HabitsCubit>(
-      () => HabitsCubit(
-        getIt<HabitRepository>(),
-        getIt<ReadingEntryDao>(),
-        clock: nowFn,
-        scheduler: todayTotalScheduler ?? scheduleWithRealTimer,
-      ),
-    )
-    // `editing` is the habit being edited, or null for the add form.
-    ..registerFactoryParam<HabitFormCubit, Habit?, void>(
-      (editing, _) => HabitFormCubit(
-        getIt<HabitRepository>(),
-        editing: editing,
-        clock: nowFn,
-      ),
-    )
-    // The habit whose detail (grid + streaks) is shown. Same clock + midnight
-    // scheduler seam as the list so its window rolls at midnight too.
-    ..registerFactoryParam<HabitDetailCubit, Habit, void>(
-      (habit, _) => HabitDetailCubit(
-        getIt<HabitRepository>(),
-        habit,
-        clock: nowFn,
-        scheduler: todayTotalScheduler ?? scheduleWithRealTimer,
       ),
     );
 }

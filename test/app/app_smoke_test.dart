@@ -41,8 +41,6 @@ void main() {
     di.activeBooks.add(const []);
     di.finishedBooks.add(const []);
     di.streak.add(0);
-    di.activeHabits.add(const []);
-    di.habitTotals.add(const []);
     di.todayTotal.add(todayTotalValue);
     await tester.pumpAndSettle();
   }
@@ -91,8 +89,6 @@ void main() {
     di.activeBooks.add(const []);
     di.finishedBooks.add(const []);
     di.streak.add(0);
-    di.activeHabits.add(const []);
-    di.habitTotals.add(const []);
     di.todayTotal.add(0);
     await tester.pumpAndSettle();
 

@@ -121,7 +121,7 @@ abstract interface class BookRepository {
   /// bookmarkOffset = totalChars`.
   ///
   /// It writes **no** `ReadingEntries` row, so finishing a book does **not**
-  /// credit the remaining pages to today's total / streak / habits (AC-6D /
+  /// credit the remaining pages to today's total / streak / goal marks (AC-6D /
   /// R-G) — it is purely a state flip. There is no clamp / delta / recompute
   /// math (AC-NF5 untouched). [now] stamps the finish instant deterministically.
   /// Any failure rolls the transaction back and is returned as a typed

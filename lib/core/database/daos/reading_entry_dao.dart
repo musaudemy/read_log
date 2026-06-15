@@ -187,7 +187,8 @@ class ReadingEntryDao extends DatabaseAccessor<AppDatabase>
   /// Reactive per-day SUM of pages read within `[startIso, endIso]`
   /// (inclusive), ascending by date — the streaming twin of [sumByDateInRange].
   /// Only days with entries appear (callers zero-fill via `DateRange.daysIn`);
-  /// emits on every relevant write so the habit ✓/✗ grid stays live (ACH-12).
+  /// emits on every relevant write so the analytics windows + goal marks stay
+  /// live (ACH-12).
   Stream<List<DatePagesRow>> watchSumByDateInRange(
     String startIso,
     String endIso,

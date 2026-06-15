@@ -34,11 +34,11 @@ void main() {
       );
     });
 
-    test('TC-DAO-OPEN-002 healthy file opens; schemaVersion == 7', () async {
+    test('TC-DAO-OPEN-002 healthy file opens; schemaVersion == 8', () async {
       final healthy = File(p.join(tempDir.path, 'healthy.sqlite'));
       final db = await AppDatabase.openFile(healthy);
       addTearDown(db.close);
-      expect(db.schemaVersion, 7);
+      expect(db.schemaVersion, 8);
       // The schema is live: a query against a table succeeds.
       expect(await db.bookDao.watchActiveBooks().first, isEmpty);
     });
@@ -59,8 +59,8 @@ void main() {
             .first,
         isEmpty,
       );
-      expect(await db.habitDao.watchAllHabits().first, isEmpty);
-      expect(db.schemaVersion, 7);
+      expect(await db.goalDao.getGoalForPeriod('daily'), isNull);
+      expect(db.schemaVersion, 8);
     });
   });
 }

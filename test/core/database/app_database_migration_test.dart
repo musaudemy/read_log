@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:read_log/core/database/app_database.dart';
 import 'package:read_log/core/database/daos/book_dao.dart';
+import 'package:read_log/core/database/daos/goal_dao.dart';
 import 'package:read_log/core/database/daos/reader_settings_dao.dart';
 import 'package:read_log/core/notifications/reminder_scheduler.dart';
 import 'package:read_log/core/utils/id_generator.dart';
@@ -36,6 +37,9 @@ import '../../helpers/v5_schema.dart' hide driftEpochSeconds;
 // v6 fixture (v6->v7 group — reader-display-2). Hide its duplicate
 // `driftEpochSeconds` so the v2 copy stays the unambiguous one.
 import '../../helpers/v6_schema.dart' hide driftEpochSeconds;
+// v7 fixture (v7->v8 group — goals-and-analytics). Hide its duplicate
+// `driftEpochSeconds` so the v2 copy stays the unambiguous one.
+import '../../helpers/v7_schema.dart' hide driftEpochSeconds;
 
 /// A [BookRepository] over [db] with a no-op reminder scheduler — used to prove a
 /// migrated **legacy** book is fully trackable via the unchanged write path
@@ -47,6 +51,24 @@ BookRepository _repoFor(AppDatabase db) => BookRepositoryImpl(
       const NoopReminderScheduler(),
       tempBookFileStore(),
     );
+
+/// Whether a table named [name] currently exists in the schema (via
+/// `sqlite_master`). Used to assert the v7→v8 drop of `habits` and the
+/// presence of `goals` after upgrades reach v8.
+Future<bool> _tableExists(AppDatabase db, String name) async {
+  final rows = await db.customSelect(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+    variables: [Variable<String>(name)],
+  ).get();
+  return rows.isNotEmpty;
+}
+
+/// Row count of [table] (must exist) — small helper for the v8 group.
+Future<int> _rowCount(AppDatabase db, String table) async {
+  final row =
+      await db.customSelect('SELECT COUNT(*) AS c FROM "$table"').getSingle();
+  return row.read<int>('c');
+}
 
 void main() {
   group('migration v1 -> v2 (ACH-11 / ACH-18)', () {
@@ -105,8 +127,8 @@ void main() {
       addTearDown(db.close);
       await db.customSelect('SELECT 1').get();
 
-      // (g) schemaVersion is the current 5 (v1 fully upgraded through v2/v3/v4).
-      expect(db.schemaVersion, 7);
+      // (g) schemaVersion is the current 8 (v1 fully upgraded through v2..v8).
+      expect(db.schemaVersion, 8);
 
       // (a) the pre-existing book is intact.
       final book = await db.bookDao.getById(1);
@@ -135,23 +157,11 @@ void main() {
       expect(entry.endPage, 40);
       expect(entry.pagesRead, 40);
 
-      // (d) the Habits table is queryable and empty; (e) Habits.categoryId
-      //     exists and is null on a round-tripped row.
-      final habits = await db.habitDao.watchAllHabits().first;
-      expect(habits, isEmpty);
-      final habitId = await db.habitDao.insertHabit(
-        HabitsCompanion.insert(
-          name: 'Read every day',
-          type: 'yesno',
-          createdAt: DateTime.utc(2026, 6, 15),
-        ),
-      );
-      final habit = await db.habitDao.getById(habitId);
-      expect(habit, isNotNull);
-      expect(habit!.categoryId, isNull);
-      expect(habit.targetPages, isNull);
-      expect(habit.archivedAt, isNull);
-      expect(habit.sortOrder, 0);
+      // (d) the legacy `habits` table is DROPPED on the way to v8 (the v7→v8
+      //     destructive migration), and the new `goals` table is present+empty.
+      expect(await _tableExists(db, 'habits'), isFalse);
+      expect(await _tableExists(db, 'goals'), isTrue);
+      expect(await _rowCount(db, 'goals'), 0);
 
       // (f) PRAGMA foreign_keys is ON after the upgrade.
       expect(await foreignKeysEnabled(db), isTrue);
@@ -181,7 +191,7 @@ void main() {
       final db = newTestDatabase();
       addTearDown(db.close);
 
-      expect(db.schemaVersion, 7);
+      expect(db.schemaVersion, 8);
       expect(await foreignKeysEnabled(db), isTrue);
       // All tables exist and are empty.
       expect(await db.bookDao.watchActiveBooks().first, isEmpty);
@@ -191,7 +201,10 @@ void main() {
             .first,
         isEmpty,
       );
-      expect(await db.habitDao.watchAllHabits().first, isEmpty);
+      // The new `goals` table is present + empty; `habits` does not exist.
+      expect(await _tableExists(db, 'goals'), isTrue);
+      expect(await _rowCount(db, 'goals'), 0);
+      expect(await _tableExists(db, 'habits'), isFalse);
 
       // The new Books columns are queryable on a freshly inserted row.
       final id = await db.bookDao.insertBook(
@@ -301,7 +314,7 @@ void main() {
       final file = seedV2File();
       final db = await openV3(file, FakeIdGenerator());
 
-      expect(db.schemaVersion, 7);
+      expect(db.schemaVersion, 8);
 
       final book = await db.bookDao.getById(1);
       expect(book, isNotNull);
@@ -412,8 +425,11 @@ void main() {
     });
 
     test(
-        'TC-R1-MIG-007 additive / non-destructive: rows + habit intact, '
-        'pagesRead unchanged', () async {
+        'TC-R1-MIG-007 additive / non-destructive: book + entry rows intact, '
+        'pagesRead unchanged; habits dropped at v8', () async {
+      // The v2 fixture still seeds a habit row (v2 legitimately had `habits`),
+      // but the upgrade to v8 DROPs that table — the book/entry additive
+      // assertions hold; the habit row is legitimately discarded.
       final file = seedV2File(bookCount: 2, habitCount: 1);
       final db = await openV3(file, FakeIdGenerator());
 
@@ -429,9 +445,10 @@ void main() {
         expect(e.pagesRead, 40);
       }
 
-      final habits = await db.habitDao.getAllHabits();
-      expect(habits, hasLength(1));
-      expect(habits.single.name, 'Habit 0');
+      // The legacy habits table is gone at v8; goals is present + empty.
+      expect(await _tableExists(db, 'habits'), isFalse);
+      expect(await _tableExists(db, 'goals'), isTrue);
+      expect(await _rowCount(db, 'goals'), 0);
     });
 
     test('TC-R1-MIG-008 legacy book stays fully trackable (updateCurrentPage)',
@@ -481,10 +498,12 @@ void main() {
       final db = newTestDatabase();
       addTearDown(db.close);
 
-      expect(db.schemaVersion, 7);
+      expect(db.schemaVersion, 8);
       expect(await foreignKeysEnabled(db), isTrue);
       expect(await db.bookDao.watchActiveBooks().first, isEmpty);
-      expect(await db.habitDao.watchAllHabits().first, isEmpty);
+      // Fresh onCreate has no `habits` table; `goals` is present + empty.
+      expect(await _tableExists(db, 'habits'), isFalse);
+      expect(await _tableExists(db, 'goals'), isTrue);
       // reader_settings exists and is empty; a global row round-trips.
       expect(await db.readerSettingsDao.globalRow(), isNull);
       await db.readerSettingsDao.upsertGlobal(
@@ -574,7 +593,7 @@ void main() {
     test('TC-MIG-V3V4-001 v3 fixture upgrades to v4 (schemaVersion bumped)',
         () async {
       final db = await openV4(seedV3File());
-      expect(db.schemaVersion, 7);
+      expect(db.schemaVersion, 8);
       expect(await foreignKeysEnabled(db), isTrue);
     });
 
@@ -731,13 +750,14 @@ void main() {
         'preserved', () async {
       final db = await openV5(seedV4File());
 
-      expect(db.schemaVersion, 7);
+      expect(db.schemaVersion, 8);
       expect(await foreignKeysEnabled(db), isTrue);
 
       // The reader_controls table now exists and is queryable (no throw).
       expect(await controlsRowCount(db), 0);
 
-      // The seeded book / entry / habit / reader_settings rows are all intact.
+      // The seeded book / entry / reader_settings rows are all intact; the v4
+      // habit row is legitimately DROPPED on the way to v8.
       final book = await db.bookDao.getById(1);
       expect(book, isNotNull);
       expect(book!.title, 'Dune');
@@ -752,9 +772,9 @@ void main() {
       expect(entries.single.endPage, 40);
       expect(entries.single.pagesRead, 40);
 
-      final habits = await db.habitDao.getAllHabits();
-      expect(habits, hasLength(1));
-      expect(habits.single.name, 'Read 50 pages a day');
+      // Habits dropped at v8; goals present + empty.
+      expect(await _tableExists(db, 'habits'), isFalse);
+      expect(await _tableExists(db, 'goals'), isTrue);
 
       final global = await db.readerSettingsDao.globalRow();
       expect(global, isNotNull);
@@ -777,7 +797,7 @@ void main() {
     test('fresh v5 onCreate: reader_controls present + empty', () async {
       final db = newTestDatabase();
       addTearDown(db.close);
-      expect(db.schemaVersion, 7);
+      expect(db.schemaVersion, 8);
       expect(await foreignKeysEnabled(db), isTrue);
       expect(await controlsRowCount(db), 0);
       // The DAO reads back null on the empty table.
@@ -867,7 +887,7 @@ void main() {
         'preserved', () async {
       final db = await openV6(seedV5File());
 
-      expect(db.schemaVersion, 7);
+      expect(db.schemaVersion, 8);
       expect(await foreignKeysEnabled(db), isTrue);
 
       // The new tables exist and are queryable (no throw) and empty.
@@ -877,8 +897,8 @@ void main() {
       expect(await db.bookmarksDao.watchBookmarksForBook(1).first, isEmpty);
       expect(await db.bookmarksDao.watchHighlightsForBook(1).first, isEmpty);
 
-      // The seeded book / entry / habit / reader_settings / reader_controls rows
-      // are ALL intact.
+      // The seeded book / entry / reader_settings / reader_controls rows are ALL
+      // intact; the v5 habit row is legitimately DROPPED on the way to v8.
       final book = await db.bookDao.getById(1);
       expect(book, isNotNull);
       expect(book!.title, 'Dune');
@@ -891,9 +911,9 @@ void main() {
       expect(entries.single.endPage, 40);
       expect(entries.single.pagesRead, 40);
 
-      final habits = await db.habitDao.getAllHabits();
-      expect(habits, hasLength(1));
-      expect(habits.single.name, 'Read 50 pages a day');
+      // Habits dropped at v8; goals present + empty.
+      expect(await _tableExists(db, 'habits'), isFalse);
+      expect(await _tableExists(db, 'goals'), isTrue);
 
       final global = await db.readerSettingsDao.globalRow();
       expect(global, isNotNull);
@@ -962,7 +982,7 @@ void main() {
     test('fresh v6 onCreate: bookmarks + highlights present + empty', () async {
       final db = newTestDatabase();
       addTearDown(db.close);
-      expect(db.schemaVersion, 7);
+      expect(db.schemaVersion, 8);
       expect(await foreignKeysEnabled(db), isTrue);
       expect(await tableRowCount(db, 'bookmarks'), 0);
       expect(await tableRowCount(db, 'highlights'), 0);
@@ -1047,7 +1067,7 @@ void main() {
         'TC-MIG-V6V7-001 v6 fixture upgrades to v7 (schemaVersion bumped); '
         'font_weight + line_spacing columns added', () async {
       final db = await openV7(seedV6File());
-      expect(db.schemaVersion, 7);
+      expect(db.schemaVersion, 8);
       expect(await foreignKeysEnabled(db), isTrue);
       // The two new columns now exist on the reader_settings table.
       expect(await columnExists(db, 'font_weight'), isTrue);
@@ -1083,8 +1103,8 @@ void main() {
     });
 
     test(
-        'TC-MIG-V6V7-003 existing book / entry / habit survive the v6->v7 upgrade',
-        () async {
+        'TC-MIG-V6V7-003 existing book / entry survive the upgrade; habits '
+        'dropped at v8', () async {
       final db = await openV7(seedV6File());
 
       final book = await db.bookDao.getById(1);
@@ -1100,9 +1120,9 @@ void main() {
       expect(entries, hasLength(1));
       expect(entries.single.pagesRead, 40);
 
-      final habits = await db.habitDao.getAllHabits();
-      expect(habits, hasLength(1));
-      expect(habits.single.name, 'Read 50 pages a day');
+      // The v6 habit row is legitimately DROPPED on the way to v8.
+      expect(await _tableExists(db, 'habits'), isFalse);
+      expect(await _tableExists(db, 'goals'), isTrue);
     });
 
     test(
@@ -1130,7 +1150,7 @@ void main() {
       final db = newTestDatabase();
       addTearDown(db.close);
 
-      expect(db.schemaVersion, 7);
+      expect(db.schemaVersion, 8);
       expect(await columnExists(db, 'font_weight'), isTrue);
       expect(await columnExists(db, 'line_spacing'), isTrue);
 
@@ -1139,6 +1159,187 @@ void main() {
       final resolved = await db.readerSettingsDao.effectiveFor(bookId);
       expect(resolved.fontWeight, ReaderSettingsDefaults.fontWeight);
       expect(resolved.lineSpacing, ReaderSettingsDefaults.lineSpacing);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // v7 → v8 (reading Goals replace auto-derived Habits — goals-and-analytics /
+  // AC-G1 / TC-G-MIG-001). A frozen v7 fixture (`test/helpers/v7_schema.dart`,
+  // mirroring the v6 pattern) seeded WITH habit rows is opened at the current v8
+  // schema. This is the ONLY DESTRUCTIVE migration: the `habits` table is
+  // DROPPED (assert via `sqlite_master` absence) and the new `goals` table is
+  // created EMPTY — while Books / ReadingEntries / ReaderSettings /
+  // ReaderControls / Bookmarks / Highlights survive byte-intact.
+  // ---------------------------------------------------------------------------
+  group('migration v7 -> v8 (habits dropped + goals created / AC-G1)', () {
+    late Directory tempDir;
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('read_log_mig_v8_test');
+    });
+
+    tearDown(() async {
+      if (tempDir.existsSync()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    /// Builds a v7 database file (seeded WITH a habit row + a book + an entry +
+    /// reader-settings + a controls row) and returns its [File]. The v7
+    /// connection is fully closed so the v8 `AppDatabase` can re-open the file.
+    File seedV7File() {
+      final file = File(p.join(tempDir.path, 'v7.sqlite'));
+      buildV7DatabaseFile(
+        file.path,
+        books: const [
+          V7BookSeed(
+            title: 'Dune',
+            uuid: 'uuid-book-1',
+            confirmedOffset: 3000,
+            bookmarkOffset: 4200,
+          ),
+        ],
+        entries: const [
+          V7EntrySeed(
+            bookId: 1,
+            isoDate: '2026-06-14',
+            endPage: 40,
+            pagesRead: 40,
+          ),
+        ],
+        habits: const [V7HabitSeed(name: 'Read 50 pages a day')],
+        readerSettings: const [
+          V7ReaderSettingsSeed(
+            fontScale: 1.2,
+            fontFamily: 'serif',
+            themeMode: 'night',
+            orientationLock: 'landscape',
+            readingMargin: 'small',
+            fontWeight: 'semibold',
+            lineSpacing: 'loose',
+          ),
+          V7ReaderSettingsSeed(bookId: 1, fontFamily: 'sans'),
+        ],
+        controls: const [V7ControlsSeed(brightness: 0.7)],
+      );
+      return file;
+    }
+
+    /// Opens [file] as the current (v8) [AppDatabase] and force-opens to run
+    /// `onUpgrade(7 -> 8)`, registering teardown.
+    Future<AppDatabase> openV8(File file) async {
+      final db = AppDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      await db.customSelect('SELECT 1').get();
+      return db;
+    }
+
+    test('TC-G-MIG-001a v7 fixture upgrades to v8 (schemaVersion bumped)',
+        () async {
+      final db = await openV8(seedV7File());
+      expect(db.schemaVersion, 8);
+      expect(await foreignKeysEnabled(db), isTrue);
+    });
+
+    test('TC-G-MIG-001b habits table is DROPPED (absent from schema)',
+        () async {
+      final db = await openV8(seedV7File());
+      // `sqlite_master` reports no `habits` table after the v7→v8 drop.
+      expect(await _tableExists(db, 'habits'), isFalse);
+      // A raw SELECT against the dropped table throws (table is gone).
+      await expectLater(
+        db.customSelect('SELECT * FROM habits').get(),
+        throwsA(anything),
+      );
+    });
+
+    test('TC-G-MIG-001c goals table is created and EMPTY; setDailyGoal works',
+        () async {
+      final db = await openV8(seedV7File());
+      expect(await _tableExists(db, 'goals'), isTrue);
+      expect(await _rowCount(db, 'goals'), 0); // migration creates, never seeds
+
+      // A post-migration GoalDao write round-trips.
+      await db.goalDao.setGoalForPeriod(
+        period: GoalDao.dailyPeriod,
+        targetPages: 50,
+        now: DateTime(2026, 6, 15),
+      );
+      final goal = await db.goalDao.getGoalForPeriod(GoalDao.dailyPeriod);
+      expect(goal, isNotNull);
+      expect(goal!.targetPages, 50);
+    });
+
+    test('TC-G-MIG-001d Books / ReadingEntries byte-intact', () async {
+      final db = await openV8(seedV7File());
+
+      final book = await db.bookDao.getById(1);
+      expect(book, isNotNull);
+      expect(book!.title, 'Dune');
+      expect(book.uuid, 'uuid-book-1');
+      expect(book.confirmedOffset, 3000);
+      expect(book.bookmarkOffset, 4200);
+      expect(book.format, 'fb2'); // unchanged
+
+      final entries = await db.readingEntryDao
+          .watchEntriesInRange('2000-01-01', '2999-12-31')
+          .first;
+      expect(entries, hasLength(1));
+      expect(entries.single.endPage, 40);
+      expect(entries.single.pagesRead, 40); // never recomputed
+    });
+
+    test(
+        'TC-G-MIG-001e ReaderSettings / Controls / Bookmarks / Highlights '
+        'intact', () async {
+      final db = await openV8(seedV7File());
+
+      final global = await db.readerSettingsDao.globalRow();
+      expect(global, isNotNull);
+      expect(global!.themeMode, 'night');
+      expect(global.readingMargin, 'small');
+      expect(global.fontWeight, 'semibold');
+      expect(global.lineSpacing, 'loose');
+
+      final controls = await db.readerControlsDao.getRow();
+      expect(controls, isNotNull);
+      expect(controls!.brightness, closeTo(0.7, 1e-9));
+
+      // bookmarks / highlights tables still present + queryable (left empty).
+      expect(await _tableExists(db, 'bookmarks'), isTrue);
+      expect(await _tableExists(db, 'highlights'), isTrue);
+      expect(await db.bookmarksDao.watchBookmarksForBook(1).first, isEmpty);
+      expect(await db.bookmarksDao.watchHighlightsForBook(1).first, isEmpty);
+    });
+
+    test('TC-G-MIG-001f the drop is FK-safe + idempotent (re-open is a no-op)',
+        () async {
+      final file = seedV7File();
+      // First open: runs onUpgrade(7→8), drops habits, creates goals.
+      final db1 = await openV8(file);
+      expect(db1.schemaVersion, 8);
+      await db1.close();
+
+      // Re-opening the SAME (now v8) file is a no-op: no upgrade step runs,
+      // `DROP TABLE IF EXISTS` would be idempotent anyway, and it opens cleanly.
+      final db2 = await openV8(file);
+      expect(db2.schemaVersion, 8);
+      expect(await _tableExists(db2, 'habits'), isFalse);
+      expect(await _tableExists(db2, 'goals'), isTrue);
+    });
+
+    test(
+        'TC-G-MIG-001g fresh v8 onCreate: goals present + empty, habits absent',
+        () async {
+      final db = newTestDatabase();
+      addTearDown(db.close);
+
+      expect(db.schemaVersion, 8);
+      expect(await _tableExists(db, 'goals'), isTrue);
+      expect(await _rowCount(db, 'goals'), 0);
+      expect(await _tableExists(db, 'habits'), isFalse);
+      // The GoalDao reads back null on the empty table.
+      expect(await db.goalDao.getGoalForPeriod(GoalDao.dailyPeriod), isNull);
     });
   });
 

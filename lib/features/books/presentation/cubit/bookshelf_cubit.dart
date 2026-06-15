@@ -12,9 +12,8 @@ part 'bookshelf_state.dart';
 ///
 /// Per **Eng C9 / L11**, it subscribes to a **single** `watchAllBooks()` stream
 /// and splits it **in the cubit** into the three shelves — Reading / Not started
-/// / Finished — exactly mirroring the established `HabitsCubit` one-stream
-/// pattern, NOT three separate DB watch queries. Each shelf is a derived view of
-/// the same snapshot, so a book transitions shelves reactively on any write
+/// / Finished — NOT three separate DB watch queries. Each shelf is a derived view
+/// of the same snapshot, so a book transitions shelves reactively on any write
 /// (e.g. Not started → Reading once the reader confirms progress — AC-R16).
 ///
 /// Shelf rule (test-specs §2.5.1):

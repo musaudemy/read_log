@@ -417,8 +417,8 @@ class BookRepositoryImpl implements BookRepository {
   /// for a deliberate re-read (AC-R15), inside **one** [AppDatabase.transaction]
   /// so the entry-wipe and the book-row reset can never desync (a failure rolls
   /// the whole thing back — TC-R7-RESET-002). After it: the book has no reading
-  /// entries (so it no longer contributes to today's total / streak / habits —
-  /// AC-R16), `currentPage == startPage`, `finishedAt == null`, and both reading
+  /// entries (so it no longer contributes to today's total / streak / goal marks
+  /// — AC-R16), `currentPage == startPage`, `finishedAt == null`, and both reading
   /// positions (`confirmedOffset` / `bookmarkOffset`) are back at the start.
   /// No clamp / delta math here — reset is a wipe, not a write (AC-NF5 untouched).
   @override
@@ -456,7 +456,7 @@ class BookRepositoryImpl implements BookRepository {
   /// See [BookRepository.markFinished]. Mirrors [resetReadingProgress] exactly
   /// (R-G): **one** [AppDatabase.transaction], a book-existence guard, then a
   /// single book-row write — no `ReadingEntries` row is written, so finishing a
-  /// book never bumps today's total / streak / habits (AC-6B/6D / decision 4).
+  /// book never bumps today's total / streak / goal marks (AC-6B/6D / decision 4).
   ///
   /// The row write sets `currentPage = totalPages`, `confirmedOffset =
   /// bookmarkOffset = totalChars` (both reading positions at the tail), and
