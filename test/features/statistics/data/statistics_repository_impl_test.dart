@@ -23,7 +23,7 @@ void main() {
     db = newTestDatabase();
     bookDao = db.bookDao;
     entryDao = db.readingEntryDao;
-    repo = StatisticsRepositoryImpl(bookDao, entryDao);
+    repo = StatisticsRepositoryImpl(bookDao, entryDao, db.goalDao);
 
     bookA = await seedBook(bookDao, title: 'A');
     bookB = await seedBook(bookDao, title: 'B');
@@ -48,33 +48,39 @@ void main() {
     expect(await repo.watchTodayTotal(today).first, 45); // 35 + 10
   });
 
-  test('TC-REPO-STAT-002 seriesForPeriod(Day) is 7-day zero-filled', () async {
+  test('TC-REPO-STAT-002 seriesForPeriod(Day) is the month, zero-filled',
+      () async {
+    // New semantics: Day = the anchor's calendar month (June → 30 days).
     final series = await repo.seriesForPeriod(Period.day, anchor: today);
-    expect(series.length, 7); // 05-26 .. 06-01
+    expect(series.length, 30); // 06-01 .. 06-30
     final map = {for (final d in series) d.date.civilDate: d.pages};
-    expect(map['2026-05-26'], 0);
-    expect(map['2026-05-29'], 0);
-    expect(map['2026-05-30'], 10);
-    expect(map['2026-05-31'], 20);
-    expect(map['2026-06-01'], 45);
-    // ascending order preserved
-    expect(series.first.date.civilDate, '2026-05-26');
-    expect(series.last.date.civilDate, '2026-06-01');
+    // 05-30/05-31 are in the PREVIOUS month → not in the June series.
+    expect(map.containsKey('2026-05-30'), isFalse);
+    expect(map.containsKey('2026-05-31'), isFalse);
+    expect(map['2026-06-01'], 45); // 35 (bookA) + 10 (bookB)
+    expect(map['2026-06-02'], 0); // zero-filled
+    expect(map['2026-06-30'], 0); // zero-filled
+    // ascending order preserved across the whole month.
+    expect(series.first.date.civilDate, '2026-06-01');
+    expect(series.last.date.civilDate, '2026-06-30');
   });
 
   test('TC-REPO-STAT-003 breakdownForPeriod(Week) per-book with titles',
       () async {
     final breakdown = await repo.breakdownForPeriod(Period.week, anchor: today);
-    // Week = Mon 06-01 .. Sun 06-07 → only today's entries count.
+    // New semantics: Week = a 3-month window of whole weeks ending the anchor's
+    // month (Apr–Jun 2026). All seeded entries (05-30, 05-31, 06-01) fall in it:
+    // bookA = 10 + 20 + 35 = 65, bookB = 10.
     final map = {for (final b in breakdown) b.bookId: b.pages};
-    expect(map, {bookA: 35, bookB: 10});
+    expect(map, {bookA: 65, bookB: 10});
     expect(breakdown.first.bookId, bookA); // desc by pages
     expect(breakdown.first.title, 'A'); // title resolved
   });
 
-  test('totalForPeriod(Day) sums the rolling 7-day window', () async {
-    // 05-26..06-01 → 10 + 20 + 45 = 75.
-    expect(await repo.totalForPeriod(Period.day, anchor: today), 75);
+  test('totalForPeriod(Day) sums the anchor calendar month', () async {
+    // New semantics: Day = the anchor's month (June). Only 06-01 has reading
+    // within June (35 + 10); 05-30/05-31 are in the previous month → excluded.
+    expect(await repo.totalForPeriod(Period.day, anchor: today), 45);
   });
 
   test('TC-REPO-STAT-004 currentStreak via distinct dates + engine', () async {
@@ -89,13 +95,17 @@ void main() {
   test('empty DB → zeros / empties (no nulls leak)', () async {
     final empty = newTestDatabase();
     addTearDown(empty.close);
-    final r = StatisticsRepositoryImpl(empty.bookDao, empty.readingEntryDao);
+    final r = StatisticsRepositoryImpl(
+      empty.bookDao,
+      empty.readingEntryDao,
+      empty.goalDao,
+    );
     expect(await r.watchTodayTotal(today).first, 0);
     expect(await r.totalForPeriod(Period.month, anchor: today), 0);
     expect(await r.breakdownForPeriod(Period.day, anchor: today), isEmpty);
     expect(await r.currentStreak(today), 0);
     final series = await r.seriesForPeriod(Period.day, anchor: today);
-    expect(series.length, 7);
+    expect(series.length, 30); // Day = the anchor's month (June, 30 days)
     expect(series.every((d) => d.pages == 0), isTrue); // all zero-filled
   });
 }

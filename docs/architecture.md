@@ -4,6 +4,22 @@ Deep dive into how ReadLog is built. For conventions and commands see
 [`../CLAUDE.md`](../CLAUDE.md); for ownership see
 [`agents/CONTEXT-MAP.md`](agents/CONTEXT-MAP.md).
 
+> ⚠️ **Partially superseded (read CLAUDE.md first).** This deep-dive was written for
+> the **Habits + Reminders** baseline (schema **v2**, backup **v2**, a 3-tab shell, a
+> per-day bar chart). Since then the schema advanced to **v8** and two features
+> reshaped it:
+> - **FB2 Reader + Library** (2026-06-05, schema v3 / **backup v3** zip) — see CLAUDE.md.
+> - **Reading Goals + Analytics** (2026-06-15, schema **v8**) — the auto-derived
+>   **Habits** feature was **REPLACED by a single daily Goal**: the `Habits` table was
+>   DROPPED and a period-keyed **`Goals`** table added; `HabitEngine` → **`GoalEngine`**
+>   (the single `isMet` = `dayTotal >= target`); the 3-tab shell dropped to **2 tabs**
+>   (Books · **Tracking**); and the per-day **bar chart was replaced** by Day =
+>   month-calendar (with the goal's tri-state marks) / Week = 3-month-of-weeks / Month =
+>   12-months views. See `plans/2026-06-15/goals-and-analytics.md` + the **"How a reading
+>   goal is evaluated"** + schema/backup sections of [`../CLAUDE.md`](../CLAUDE.md) for the
+>   current model. The sections below tagged *(superseded)* are kept for history; treat
+>   any **Habits** / **bar chart** / **schema v2** detail as historical, not current.
+
 ReadLog is an **offline-only, Android-first** Flutter app. Data lives in a single
 local SQLite database (Drift). Presentation is **flutter_bloc Cubits** driven by
 **reactive Drift streams**.
@@ -98,7 +114,12 @@ MVP shipped at v1; the additive v1→v2 migration added the `Habits` table and t
 | `reminderEnabled` *(v2)* | BOOL, default `false` | whether a daily reminder is scheduled. The column default backfills existing rows on the `ALTER TABLE` (Eng A-4.2) |
 | `reminderTime` *(v2)* | TEXT NULL | reminder fire time, canonical `HH:mm` local; `null` whenever `reminderEnabled` is false |
 
-### `Habits` → `HabitRow` *(v2 — NEW)*
+### `Habits` → `HabitRow` *(v2 — SUPERSEDED: DROPPED at v8)*
+
+> **Superseded.** The `Habits` table was **DROPPED in the v7→v8 migration** and replaced
+> by a single period-keyed **`Goals`** table (`id`, `period` TEXT UNIQUE, `targetPages`,
+> `createdAt`/`updatedAt`). See CLAUDE.md "Drift tables (schema v8)" + "How a reading goal
+> is evaluated". The text below describes the removed table for history only.
 
 One row per user-defined reading **goal**. There is **no per-day check-in table** —
 a habit's daily ✓/✗ is *derived* from `ReadingEntries` via `HabitEngine.isMet`
@@ -236,7 +257,18 @@ with each date once (TC-DATE-DST-001/002).
 
 ---
 
-## 3a. The habit derivation (met + streaks)
+## 3a. The habit derivation (met + streaks) *(SUPERSEDED by the daily Goal — v8)*
+
+> **Superseded.** Habits were **replaced by a single daily Goal** (2026-06-15, schema
+> v8). The derivation below is conceptually intact — a day's ✓/✗ still comes from the
+> global per-day total via the **count rule** — but it now lives in `features/statistics`
+> as **`GoalEngine.isMet(target, dayTotal) => dayTotal >= target`** (the `yesno` type +
+> the `bestStreak`/`HabitDay`/`HabitsCubit` surface are gone), the marks paint on the
+> stats **month calendar** (Day view), and the grep gate moved to
+> `goal_engine_grep_test.dart`. The four non-obvious rules (one `isMet`; streak fed
+> MET-days; today tri-state never-✗; midnight-rollover reuse) **carry over verbatim** —
+> see CLAUDE.md "How a reading goal is evaluated". Read the rest of this section as the
+> historical Habits design.
 
 Habits are **reading-only and auto-derived**: a `Habit` is just a goal definition
 (name, type, target), and its daily ✓/✗ comes from the **global per-day total
@@ -606,20 +638,22 @@ same entries.)
 
 | Layer | How it's tested |
 |-------|-----------------|
-| `ProgressEngine`, `DateRange`, `HabitEngine` | exhaustive pure unit tests — **100% coverage**, incl. DST weeks; `HabitEngine` is table-driven (`isMet` + `bestStreak`) |
-| DAOs / repos | in-memory Drift; write-path atomicity + rollback, cascade, upsert idempotency, aggregations, reactivity, the **v1→v2 migration fixture**, habit grid/streak read-paths, backup round-trip |
+| `ProgressEngine`, `DateRange`, `GoalEngine` | exhaustive pure unit tests — **100% coverage**, incl. DST weeks + the month-grid/week/month folds; `GoalEngine.isMet` is table-driven + property-tested (replaced `HabitEngine`) |
+| DAOs / repos | in-memory Drift; write-path atomicity + rollback, cascade, upsert idempotency, aggregations, reactivity, the **v1→…→v8 migration fixtures** (v7→v8 = habits-dropped/goals-created), `GoalDao` CRUD + per-day goal-met derivation, backup round-trip (incl. a `Goals` row + an old-`habits`-backup regression) |
 | `ReminderScheduler` | unit-tested against a **mocked** `FlutterLocalNotificationsPlugin` + fixed clock — next-fire, inexact mode, stable id, payload, cancel, rescheduleAll, cold-start route, init isolation (no real notifications) |
-| Cubits | `bloc_test` + `mocktail` over mock repos + a fixed clock + controllable streams (incl. the single-subscription habits-list assertion) |
-| Widgets | `testWidgets` — render, validation (no silent clamp), empty states, light/dark, `textScale 2.0`, habit grid a11y + today-never-✗ |
-| End-to-end | `test/e2e/golden_flow_test.dart` (MVP) and `test/e2e/habits_flow_test.dart` (habits) run headless in `flutter test` over the **real DI graph** (real Drift + real cubits/services); `integration_test/app_test.dart` is the device-grade version |
+| Cubits | `bloc_test` + `mocktail` over mock repos + a fixed clock + controllable streams (incl. the `StatisticsCubit` two-axis generation-guard + the `GoalCubit` set/clear) |
+| Widgets | `testWidgets` — render, validation (no silent clamp), empty states, light/dark, `textScale 2.0`, the month-calendar tri-state marks + Semantics + today-never-✗ |
+| End-to-end | `test/e2e/golden_flow_test.dart` (MVP) and `test/e2e/goals_flow_test.dart` (goals — **replaced** the deleted habits flow) run headless in `flutter test` over the **real DI graph** (real Drift + real cubits/services); `integration_test/app_test.dart` is the device-grade version |
 
 Why the e2e flow drives cubits/services rather than pumping `ReadLogApp`: a real
 Drift DB inside the `flutter_test` FakeAsync runner hangs (FakeAsync never advances
 Drift's background query completion). Driving the real cubits on the real event loop
 and awaiting their streams is deterministic and exercises genuine end-to-end
-behaviour; the widgets over those states are covered by the widget suite. The habits
-e2e drives the real habit derivation (real `HabitRepositoryImpl` + `HabitEngine` +
-`ProgressEngine.currentStreak`) end-to-end, stubbing only `ReminderScheduler` (noop)
-and the midnight timer. Reminder device behaviours are a manual checklist. Full
-detail + the AC-by-AC matrices: `plans/2026-06-01/qa-report.md` (MVP) and
-`plans/2026-06-04/qa-report.md` (habits).
+behaviour; the widgets over those states are covered by the widget suite. The goals
+e2e drives the real goal derivation (real `StatisticsRepositoryImpl` + `GoalEngine` +
+`ProgressEngine.currentStreak`) end-to-end — set goal → log reading → the calendar's
+tri-state marks → clear → marks gone, with the headline unaffected and a backup
+round-trip of the `Goals` row — stubbing only `ReminderScheduler` (noop) and the
+midnight timer. Reminder device behaviours are a manual checklist. Full detail + the
+AC-by-AC matrices: `plans/2026-06-01/qa-report.md` (MVP) and
+`plans/2026-06-15/` (goals + analytics).

@@ -15,13 +15,26 @@ final class StatisticsLoading extends StatisticsState {
   const StatisticsLoading();
 }
 
-/// The statistics for the selected [period] are loaded.
+/// The statistics for the selected [period] at the navigable [anchor] are
+/// loaded.
 ///
-/// Carries everything the screen renders from one consistent snapshot: the
-/// zero-filled [series] (so the chart axis is continuous, AC-10), the [total]
-/// for the period, the per-book [breakdown] (descending, AC-11), and the
-/// current [streak] (AC-20). [total], every series value, and every breakdown
-/// value are `>= 0` — the engine clamp guarantees no negative bars (AC-13).
+/// Carries everything the screen renders from one consistent snapshot. The
+/// two-axis analytics refactor (goals-and-analytics) adds a user-navigable
+/// [anchor] alongside [period] and three **folded views** of the window's
+/// per-day series:
+///
+///  * [monthGrid] — the weekday-aligned month grid for the Day view
+///    (`DateRange.monthGridDays`), one cell per Mon–Sun grid slot.
+///  * [weekRows]  — whole-week buckets for the Week view (`foldByWeek`).
+///  * [monthRows] — calendar-month buckets for the Month view (`foldByMonth`).
+///
+/// The zero-filled [series] + [total] + [breakdown] + [streak] are carried in
+/// the same snapshot: the Day calendar looks up its per-cell page counts from
+/// [series], the [total] feeds the calendar header / window total, and the
+/// [breakdown] feeds the retained per-book list. [canGoNext] reflects the
+/// D-FUTURE clamp (false ⇒ the window already reaches the present period, so
+/// `next()` is disabled). Every page/total value is `>= 0` (the engine clamp —
+/// AC-13).
 final class StatisticsLoaded extends StatisticsState {
   const StatisticsLoaded({
     required this.period,
@@ -29,31 +42,77 @@ final class StatisticsLoaded extends StatisticsState {
     required this.total,
     required this.breakdown,
     required this.streak,
+    this.anchor,
+    this.monthGrid = const [],
+    this.weekRows = const [],
+    this.monthRows = const [],
+    this.metByDate,
+    this.canGoNext = false,
   });
 
   /// The period the user is viewing (Day / Week / Month).
   final Period period;
 
-  /// Per-day pages, **zero-filled** across every civil day in the period's
-  /// range (ascending) — the chart's bars (AC-10).
+  /// The navigable anchor of the current window (defaults to "now"; moved by
+  /// `prev()`/`next()`). All windows for this app end on the anchor's month.
+  final DateTime? anchor;
+
+  /// Per-day pages, **zero-filled** across every civil day in the window's
+  /// range (ascending) — the legacy chart's bars (AC-10). Retained in Stage 2a.
   final List<DayPages> series;
 
-  /// Total pages read across all books in the period.
+  /// The weekday-aligned month grid for the Day view (Mon-first), one cell per
+  /// slot incl. leading/trailing blanks. Empty until populated by the cubit.
+  final List<MonthGridCell> monthGrid;
+
+  /// Whole-week buckets for the Week view (chronological). Each row carries its
+  /// Mon–Sun span + total pages. Empty until populated.
+  final List<PeriodBucket> weekRows;
+
+  /// Calendar-month buckets for the Month view (chronological, 12 of them for a
+  /// full window). Each row carries its month span + total pages. Empty until
+  /// populated.
+  final List<PeriodBucket> monthRows;
+
+  /// Total pages read across all books in the window.
   final int total;
 
-  /// Per-book pages in the period, descending by pages (AC-11).
+  /// Per-book pages in the window, descending by pages (AC-11).
   final List<BookPages> breakdown;
 
   /// The current reading streak as of "today" (AC-20).
   final int streak;
 
-  /// True when the period has no reading at all — drives `EmptyState.stats`.
+  /// The Day calendar's per-day goal-met lookup (ISO `yyyy-MM-dd` → tri-state),
+  /// or `null` when **no goal is set** (the calendar then renders counts with no
+  /// marks — TC-G-MARK-002). Per-day: `true` met / `false` past-miss / `null`
+  /// today-or-later not-yet-met (neutral, never ✗ — D-GOAL-MET). Passed straight
+  /// to `MonthCalendarView.metByDate`; the widget does NO `isMet` math itself.
+  final Map<String, bool?>? metByDate;
+
+  /// Whether paging **forward** is allowed (false ⇒ already at the present
+  /// window; `next()` is clamped — D-FUTURE).
+  final bool canGoNext;
+
+  /// True when the window has no reading at all — drives `EmptyState.stats`.
   /// (`series` is always full of zero-filled days, so emptiness is judged by
   /// the [total], not the series length.)
   bool get isEmpty => total == 0;
 
   @override
-  List<Object?> get props => [period, series, total, breakdown, streak];
+  List<Object?> get props => [
+        period,
+        anchor,
+        series,
+        monthGrid,
+        weekRows,
+        monthRows,
+        total,
+        breakdown,
+        streak,
+        metByDate,
+        canGoNext,
+      ];
 }
 
 /// A query-failed state shown instead of crashing.

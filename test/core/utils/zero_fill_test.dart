@@ -62,4 +62,26 @@ void main() {
     expect(filled.first.date.civilDate, '2026-03-08');
     expect(filled.last.date.civilDate, '2026-03-14');
   });
+
+  // goals-and-analytics Stage 2a: the new Day view is the whole calendar month,
+  // so the calendar's per-cell page counts come from a full-month zero-fill —
+  // one continuous row per civil day of that month.
+  test('full-month range (new Day semantics) → one row per civil day', () {
+    final june =
+        DateRange.forPeriod(Period.day, anchor: parseCivilDate('2026-06-15'));
+    const rows = [
+      DatePagesRow('2026-06-01', 45),
+      DatePagesRow('2026-06-14', 60),
+    ];
+    final filled = zeroFillByDate(rows, june);
+    expect(filled.length, 30, reason: 'June has 30 days');
+    final byIso = {for (final e in filled) e.date.civilDate: e.pages};
+    expect(byIso['2026-06-01'], 45);
+    expect(byIso['2026-06-14'], 60);
+    // continuous: a no-entry day is present at 0
+    expect(byIso['2026-06-15'], 0);
+    expect(byIso['2026-06-30'], 0);
+    expect(filled.first.date.civilDate, '2026-06-01');
+    expect(filled.last.date.civilDate, '2026-06-30');
+  });
 }

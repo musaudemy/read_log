@@ -12,24 +12,25 @@ The headline metric is **pages read today**, shown prominently in the app bar.
   start page) and update your *current page* as you read.
 - **Pages read today** — a live, prominent today-total in the home app bar,
   updated the moment you log a page.
-- **Statistics** — pages-read bar charts for **day / week / month**, with a
-  per-book breakdown for the selected period.
+- **Tracking & statistics** — a **Tracking** tab with three views: a **month
+  calendar** of pages-read per day, a **weekly totals** list (~3 months of weeks),
+  and a **monthly totals** list (rolling 12 months), each with a per-book breakdown.
 - **Reading streak** — a "🔥 N days" chip for consecutive days you've logged.
-- **Reading habits** — set goals like *"read every day"* or *"read ≥ 30 pages a
-  day"* and track them on a clean uHabits-style ✓/✗ grid with current & best
-  streaks (expandable 3 / 6 / 12 weeks). Habits are **auto-tracked from your
-  reading** — there's nothing to check off; logging pages updates them live, and a
-  new habit instantly shows your past performance.
+- **Daily reading goal** — set a single goal like *"read ≥ 30 pages a day"* from the
+  Tracking tab; each calendar day then shows a tri-state mark (✓ met / neutral for
+  today-not-yet / ✗ missed). The goal is **auto-tracked from your reading** — there's
+  nothing to check off; logging pages flips today's mark live, and setting a goal
+  instantly shows your past performance. Clear it any time to hide the marks.
 - **Per-book reminders** — flip on an optional **daily reminder** for any book to
   nudge you to log progress; tapping it opens that book. Reminders fire *around* the
   time you pick (battery-friendly, not to the exact second).
 - **Auto-finish + Undo** — reaching the last page marks a book finished (with a
   one-tap Undo); a downward correction un-finishes it. Finished books stay in your
   history and statistics.
-- **Backup & restore** — export all data (books, reading history, **habits**, and
-  **reminder** settings) to a JSON file you can save/share, and import it back
-  losslessly on a new install (manual safety net, since there's no cloud). Older
-  backups from before habits/reminders still import.
+- **Backup & restore** — export all data (books, reading history, your **goal**, and
+  the imported book files) to a `.zip` you can save/share, and import it back
+  losslessly on a new install (manual safety net, since there's no cloud). Reminder
+  settings are device-local and re-armed on restore.
 - **Material 3, light & dark** — follows your system theme.
 - **Fully offline** — works in airplane mode; no accounts, no tracking. Reminders
   use **local** notifications only (nothing leaves your device).
@@ -104,14 +105,18 @@ verified manually on an Android device — see the device checklist in
 ## Documentation
 
 - [`CLAUDE.md`](CLAUDE.md) — conventions, commands, architecture overview, the
-  core algorithm, how a habit is evaluated, the reminder lifecycle, and Android
+  core algorithm, how a reading goal is evaluated, the reminder lifecycle, and Android
   build notes.
 - [`docs/INDEX.md`](docs/INDEX.md) — documentation map.
-- [`docs/architecture.md`](docs/architecture.md) — layers, the Drift data model
-  (schema v2), the progress algorithm, the habit met/streak derivation, the
-  reminder/notification lifecycle, reactivity, midnight rollover, backup v2, and how
-  to add a migration.
+- [`docs/architecture.md`](docs/architecture.md) — layers, the Drift data model, the
+  progress algorithm, the goal met/streak derivation, the reminder/notification
+  lifecycle, reactivity, midnight rollover, backup, and how to add a migration. (Some
+  sections are tagged as superseded by the FB2 reader / goals epics — see CLAUDE.md
+  for the current model.)
 - [`plans/2026-06-01/readlog-mvp.md`](plans/2026-06-01/readlog-mvp.md) — the MVP
-  plan + acceptance matrix; [`plans/2026-06-04/habits-feature.md`](plans/2026-06-04/habits-feature.md)
-  — the Habits + Reminders plan. Each `qa-report.md` has the QA results.
+  plan + acceptance matrix; [`plans/2026-06-05/fb2-reader-feature.md`](plans/2026-06-05/fb2-reader-feature.md)
+  — the FB2 Reader + Library epic;
+  [`plans/2026-06-15/goals-and-analytics.md`](plans/2026-06-15/goals-and-analytics.md)
+  — the Reading Goals + Analytics refactor (replaced Habits). Each `qa-report.md` has
+  the QA results.
 - [`TODOS.md`](TODOS.md) — open / deferred work.

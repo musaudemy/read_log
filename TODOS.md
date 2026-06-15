@@ -2,12 +2,67 @@
 
 Open and deliberately-deferred work. Each item says **why** it was deferred and
 **what's already in place**, so a future session can pick it up without re-deriving
-the context. Nothing here is a bug — the shipped product is green (709 tests,
-analyze 0, QA 97/100 for the FB2 reader epic; schema v3 / backup v3).
+the context. Nothing here is a bug — the shipped product is green (**1037 tests**,
+analyze 0; **schema v8 / backup v3** after the Reading Goals + Analytics refactor —
+Habits was replaced by a single daily Goal).
 
 **Format:** `[ ]` open · `[~]` partially in place (hook/interim landed) · `[x]` done.
 Newest section first. See `CLAUDE.md` and `docs/architecture.md` for the surrounding
 design; see the plans under `plans/` for full reviews.
+
+---
+
+## From Reading Goals + Analytics (2026-06-15 — `plans/2026-06-15/goals-and-analytics.md`)
+
+**Shipped (schema v8):** the auto-derived **Habits** feature was **replaced by a single
+daily reading Goal** (`Goals` table + `GoalEngine` + `GoalDao`); its daily achievement
+paints tri-state ✓/neutral/✗ marks on the statistics **month calendar**. The Tracking
+screen became Day = month-calendar / Week = 3-month-of-weeks / Month = 12-months (the
+per-day **bar chart was removed**); the shell dropped to **2 tabs** (Books · Tracking).
+`x` items below shipped; the rest are the deliberate forward seams + deferrals.
+
+### TODO-G0 — Goals + analytics refactor  `[x]`
+- **Done (2026-06-15):** AC-G1..G9 green. Habits feature + table fully removed (v7→v8
+  DROP); `GoalEngine.isMet` is the single grep-gated "met" rule; the two-axis
+  `StatisticsCubit` (period + navigable anchor) with `next` clamped at the present; the
+  calendar/weekly/monthly views; the goal setup sheet; backup round-trips a `Goals` row
+  and silently drops an old backup's `habits` rows. Proven end-to-end by
+  `test/e2e/goals_flow_test.dart` (TC-G-E2E-001).
+
+### TODO-G1 — Weekly / monthly goal LOGIC + UI  `[~]`
+- **What:** goals that target a **week's** or a **month's** total (not just a daily
+  pages target), with period-aware marks/nudge.
+- **Why deferred (CEO S1 honest scope note):** only the *storage* is bought now — the
+  `Goals` table is **keyed by `period`**, so `'weekly'`/`'monthly'` are future **rows**
+  with **NO schema change**. The *logic* — a period-aware `isMet`, week/month-cell
+  marking, a different "to-go" computation — is future work.
+- **Already in place (do NOT remove):** the `period` TEXT-token column + the period-keyed
+  `GoalDao` upsert/watch/delete; the week/month fold helpers (`weeksIn`/`monthsIn`) the
+  views already use. **To finish:** add the `'weekly'`/`'monthly'` rows + a period-aware
+  `GoalEngine` branch (keep the single `isMet` home) + the week/month mark UI.
+
+### TODO-G2 — "X pages to go today" nudge  `[~]`
+- **What:** a small nudge on the Tracking tab — "N pages to reach today's goal" — that
+  routes to the **Books** tab (D-NUDGE).
+- **Why deferred:** marked optional / cut-first in Stage 3 (non-AC-blocking).
+- **Already in place (do NOT remove):** the lightweight **tab-switch callback seam** is
+  retained in `home_shell.dart` for exactly this. **To finish:** compute
+  `max(0, target − todayTotal)` (no new math — reuse the goal target + today total),
+  render it, hide it once met, and wire the tap to the tab-switch callback → Books.
+
+### TODO-G3 — Goal streak chip  `[ ]`
+- **What:** a "🔥 N days" chip over the goal's **met-days** (not raw entry-days).
+- **Why deferred:** optional / cut-first (Stage 3, non-blocking).
+- **Seam:** reuse `ProgressEngine.currentStreak` over `grid.where((d) => d.met)` — **do
+  not** add a new streak definition (the single-source rule still holds).
+
+### TODO-G4 — Goal history / versioning  `[ ]`
+- **What:** editing the target should **not** retroactively re-grade history; old days
+  keep the target active then. (Inherited from the old habit count-target TODO — now
+  about the single Goal.)
+- **Why deferred:** versioning needs effective-dated targets. The interim is a full
+  retroactive re-evaluation. **To finish:** store `(targetPages, effectiveFrom)` rows
+  and have `GoalEngine.isMet`'s caller pick the target effective on day `D`.
 
 ---
 
@@ -103,51 +158,25 @@ Non-blocking code-polish from the pre-landing review. Pick up any time.
 
 ## From Habits + Reminders (2026-06-04 — `plans/2026-06-04/habits-feature.md`)
 
-These came out of the CEO/Eng reviews of the habits feature. The first is a
-forward-compatible **hook that already shipped**; the rest are clean follow-ups.
+> **Habits was replaced by the daily Goal (2026-06-15 — schema v8).** The habit-specific
+> follow-ups from this epic's reviews are now **obsolete or migrated**: the old
+> *category-scoped habits* hook lost its `Habits.categoryId` column with the table (the
+> `Books.categoryId` hook survives — see TODO-CAT below); *manual habit-day override*
+> (TODO-H2) is dropped (no grid to override); *habit grid polish* (TODO-H5) is
+> **migrated** to the new Tracking calendar; and *count-target versioning* (TODO-H3)
+> carried over to **TODO-G4** above. **Reminders are unaffected** and shipped — their
+> follow-up (TODO-H4) stands.
 
-### TODO-H1 — Category-scoped habits  `[~]`
-- **What:** book **categories** + habits scoped to a category (e.g. "read ≥20 pages
-  of *Fiction* daily") instead of only the global per-day total.
-- **Why deferred:** CEO deferred the *feature* to keep the first habits release
-  focused; the user (CEO call over Eng) chose to **pre-add the cheap forward hook**
-  so it lands later as a pure additive change.
-- **Already in place (do NOT remove):**
-  - nullable `Books.categoryId` + `Habits.categoryId` columns (schema v2),
-  - nullable `categoryId` in the backup envelope (`BackupBook`/`BackupHabit`, always
-    `null`),
-  - an inert `int? categoryId` param on `HabitRepository.watchHistory` /
-    `watchCurrentStreak` / `bestStreak` (null ⇒ global `SUM`, `HabitEngine.isMet`
-    untouched).
-- **To finish:** add a `Categories` table (migration `v2→v3`), a category picker on
-  the book + habit forms, and make the habit read-path filter `ReadingEntries →
-  Books.categoryId` when `categoryId != null`. **No schema/backup version bump beyond
-  the new table** — that's the whole point of the hook.
-
-### TODO-H2 — Manual habit-day override  `[ ]`
-- **What:** let the user mark a habit met/unmet for a day **independent of logged
-  reading** (e.g. they read an untracked paper book).
-- **Why deferred:** the derived model's honest blind spot — a book you read but
-  don't log won't satisfy a habit. CEO chose to **defer the override but soften the
-  copy** (it never says "you failed"; the today cell is neutral, not ✗). Only build
-  this if untracked-book reading proves common in practice.
-- **Design impact:** would introduce the first *stored* per-day habit state, breaking
-  the "fully derived, nothing to store" invariant — needs a `habit_day_overrides`
-  table and a merge rule layered over `HabitEngine.isMet`. Weigh carefully against
-  the simplicity that makes habits un-cheatable + instantly retroactive today.
-
-### TODO-H3 — Count-target versioning  `[~]`
-- **What:** editing a `count` habit's daily target should **not** retroactively
-  re-grade history; old days should keep the target that was active then.
-- **Why deferred:** versioning needs an effective-dated target history. Both CEO and
-  Eng accepted the **interim**: a retroactive re-evaluation guarded by a
-  `confirmDestructive(...)` dialog ("this re-evaluates your whole history") + the
-  note "history reflects your current goal."
-- **Already in place:** the confirm dialog + copy; the retroactive recompute (the
-  grid derives from current target).
-- **To finish:** store `(target, effectiveFrom)` rows and have `isMet` pick the
-  target effective on day `D`. Touches `Habits` schema, `HabitEngine.isMet`'s
-  signature, and the backup DTO.
+### TODO-CAT — Category-scoped books/goals  `[~]`
+- **What:** book **categories** + (later) a goal scoped to a category instead of only
+  the global per-day total.
+- **Why deferred:** CEO deferred the *feature*; the cheap forward hook shipped.
+- **Already in place (do NOT remove):** the nullable `Books.categoryId` column + its
+  nullable `categoryId` backup field (always `null`). (The old `Habits.categoryId` and
+  the inert `HabitRepository` `categoryId` params went away with the Habits feature at v8.)
+- **To finish:** add a `Categories` table (a future additive migration), a category
+  picker on the book form, and make the read-path filter `ReadingEntries → Books.categoryId`
+  when set. **No schema/backup version bump beyond the new table** — the point of the hook.
 
 ### TODO-H4 — Reminder flexibility  `[ ]`
 - **What:** per-weekday schedules and/or **multiple** reminders per book (uHabits
@@ -160,11 +189,12 @@ forward-compatible **hook that already shipped**; the rest are clean follow-ups.
   schedule list instead of one `reminderTime`. Keep it **inexact** (no exact-alarm
   permission) — see the design note below.
 
-### TODO-H5 — Habit grid polish / insights  `[ ]`
-- **What:** richer history visuals — a **perfect-week accent**, a **range completion
-  %** (e.g. "18/21 days"), and possibly a deeper heatmap.
-- **Why deferred:** the read-only weekday-aligned ✓/✗ grid (3/6/12 weeks) + current
-  & best streak shipped; extra chrome was scoped out to keep the first release clean.
+### TODO-H5 — Tracking-calendar polish / insights  `[ ]` *(migrated from the old habit grid)*
+- **What:** richer history visuals on the new month calendar / week / month views — a
+  **perfect-month accent**, a **range completion %** (e.g. "18/30 days met"), and
+  possibly a deeper heatmap.
+- **Why deferred:** the month-calendar tri-state marks + the week/month totals shipped;
+  extra chrome was scoped out to keep the release clean.
 - **Guardrail (CEO):** **resist heatmap clutter** — ReadLog's identity is minimal.
   Add only what earns its pixels; reuse `StatTile`/`StreakChip` rather than new
   bespoke widgets.
@@ -184,9 +214,9 @@ out-of-scope notes. Still open.
 - **Already in place:** storage (`UNIQUE(bookId, date)`, `INDEX(date)`), all
   aggregation, and the import recompute. The unbuilt piece is the cross-day forward
   recompute hook in `BookRepositoryImpl`.
-- **Habit interaction:** because habits derive from `ReadingEntries`, a backdated
-  write would (correctly) re-grade those days' habit ✓/✗ — desirable, but factor it
-  into the recompute/test plan.
+- **Goal interaction:** because the daily Goal's calendar marks derive from
+  `ReadingEntries`, a backdated write would (correctly) re-grade those days' ✓/✗ —
+  desirable, but factor it into the recompute/test plan.
 
 ### TODO-2 — "Pages left · ETA at current pace"  `[ ]`
 - **What:** on a book, show pages remaining and an estimated finish date from the
@@ -217,21 +247,23 @@ doesn't "correct" them. Full rationale in `CLAUDE.md` + `docs/architecture.md`.
 - **Inexact reminders.** `AndroidScheduleMode.inexactAllowWhileIdle` is intentional —
   it avoids the scary Android 12+ `SCHEDULE_EXACT_ALARM`/`USE_EXACT_ALARM`
   permission. The UI says **"around HH:mm."** Do not switch to exact alarms.
-- **Habits are fully derived.** No per-day check-in table; ✓/✗ comes from
-  `HabitEngine.isMet` over the global per-day total. Streaks are fed **met-days**
-  (`grid.where((d)=>d.met)`), never raw entry-dates. The today cell is **tri-state**
-  and never renders ✗ before the day passes.
-- **Retroactive count-target change is intended** (until TODO-H3) — guarded by a
-  confirm dialog.
-- **Home app bar stays minimal** — no habit-status indicator (explicit user choice);
+- **The daily Goal is fully derived.** No per-day check-in table; ✓/✗ comes from
+  `GoalEngine.isMet` (`dayTotal >= target`) over the global per-day total. The calendar
+  streak is fed **met-days**, never raw entry-dates. The today cell is **tri-state** and
+  never renders ✗ before the day passes; no goal set ⇒ counts render with **no marks**.
+- **Retroactive target change is intended** (until TODO-G4) — re-evaluates the whole
+  history by design.
+- **Home app bar stays minimal** — no goal-status indicator (explicit user choice);
   the headline is "pages today" only.
-- **The `categoryId` columns are intentional dead weight** (see TODO-H1) — keep them.
+- **The `Books.categoryId` column is intentional dead weight** (see TODO-CAT) — keep it.
 - **Single-definition seams** are grep-enforced: one `max(0,…)` clamp
   (`ProgressEngine`), one `recomputeBook` per-book walk (`ProgressEngine`, called by
-  backup v3 + the legacy service), one `isMet` (`HabitEngine`), one `HH:mm` validator
-  (`core/utils/hhmm.dart`), one `HabitType` mapping, one offset↔page mapping
-  (`SyntheticPages`). The clamp + recompute guards are `test/core/progress/ac_nf5_grep_test.dart`
-  (TC-R9-GREP-001/002). Don't add second copies.
+  backup v3), one `isMet` (`GoalEngine`, `features/statistics/domain/`), one `HH:mm`
+  validator (`core/utils/hhmm.dart`), one offset↔page mapping (`SyntheticPages`). The
+  clamp + recompute guards are `test/core/progress/ac_nf5_grep_test.dart`
+  (TC-R9-GREP-001/002); the `isMet` guard relocated to
+  `test/features/statistics/domain/goal_engine_grep_test.dart` (TC-G-GREP-001). Don't
+  add second copies.
 - **Reader progress is monotonic + auto, committed on exit.** Confirmed progress only
   advances on a **contiguous scroll dwelled ≥ `kReadingDwellFloor` (~1.5 s)** — a
   jump/peek moves the **bookmark** only, never confirmed (AC-R11/R12/R13). "Finished"
@@ -263,5 +295,6 @@ CI mocks `ReminderScheduler`, so these are **manual** on an Android 13+ device
 - [ ] **permission denial** degrades (toggle stays off + "open settings"), no crash;
 - [ ] **init isolation** — a simulated tz/plugin init failure still opens the normal
       shell, NOT the DB-recovery screen;
-- [ ] **visual** light + dark eyeball of the Habits tab (today cell reads *neutral*,
-      no clipping at `textScaleFactor 2.0`); "pages to go" nudge routes to **Books**.
+- [ ] **visual** light + dark eyeball of the Tracking tab's month calendar (today cell
+      reads *neutral*, no clipping at `textScaleFactor 2.0`); a future "pages to go"
+      nudge (TODO-G2) would route to **Books**.

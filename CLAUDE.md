@@ -6,16 +6,22 @@
 > (Drift) + the imported `.fb2` files in app-private storage. The headline metric
 > is **pages read today**, shown prominently in the home app bar — and it is now
 > driven by **actually reading in the in-app reader** (the manual page editor was
-> removed). It also has **auto-derived reading habits** (uHabits-style ✓/✗ grid +
-> streaks) and optional **per-book daily reminders** (local notifications).
+> removed). It also has a single **daily reading goal** (set/cleared from the
+> **Tracking** tab) whose daily achievement paints **tri-state ✓/neutral/✗ marks
+> on the statistics month calendar**, and optional **per-book daily reminders**
+> (local notifications). The old auto-derived **Habits** feature was **replaced by
+> the Goal** (2026-06-15 — schema v8): "a count-habit" was already just a daily
+> pages target drawn as a ✓/✗ grid, so it collapsed into one Goal on the calendar.
 
 This file is the living guide for the codebase. Deep detail lives in `docs/`
 (start at [`docs/INDEX.md`](docs/INDEX.md)). The MVP plan + acceptance matrix is
-in `plans/2026-06-01/readlog-mvp.md`; the **Habits + Reminders** feature is in
-`plans/2026-06-04/habits-feature.md`; the **FB2 Reader + Library** epic (schema
-v3 / backup v3) is in `plans/2026-06-05/fb2-reader-feature.md` (+ its
-`test-specs.md` and `qa-report.md`). Open/deferred work is in
-[`TODOS.md`](TODOS.md).
+in `plans/2026-06-01/readlog-mvp.md`; the (now-superseded) **Habits + Reminders**
+feature is in `plans/2026-06-04/habits-feature.md`; the **FB2 Reader + Library**
+epic (schema v3 / backup v3) is in `plans/2026-06-05/fb2-reader-feature.md` (+ its
+`test-specs.md` and `qa-report.md`); the **Reading Goals + Analytics refactor**
+(schema v8 — Habits → Goal, the calendar/week/month Tracking views) is in
+`plans/2026-06-15/goals-and-analytics.md` (+ its `test-specs-goals-and-analytics.md`).
+Open/deferred work is in [`TODOS.md`](TODOS.md).
 
 ---
 
@@ -46,7 +52,7 @@ fvm flutter build apk --debug                                # Android debug bui
 
 > **`build_runner` is required after a clean clone** (and after changing any Drift
 > table/DAO) — it generates `app_database.g.dart`, `book_dao.g.dart`,
-> `reading_entry_dao.g.dart`, `habit_dao.g.dart`, `reader_settings_dao.g.dart`.
+> `reading_entry_dao.g.dart`, `goal_dao.g.dart`, `reader_settings_dao.g.dart`.
 > These generated files **are committed**; never hand-edit them — regenerate with
 > the `build_runner` command above.
 
@@ -68,7 +74,7 @@ fvm flutter build apk --debug                                # Android debug bui
 | Local DB | `drift` **2.29.0** (+ `drift_dev` 2.29.0) on SQLite, `sqlite3_flutter_libs`, `path_provider`, `path` |
 | FB2 reader | **pure-Dart** FB2 parse (`xml` — already transitive via drift) in a background **isolate** (`compute`); synthetic char-based pages; continuous vertical scroll; images decoded lazily (`Image.memory` + `cacheWidth`) |
 | File identity | `uuid` (client-generated row ids — the backend seam) + `crypto` sha256 (import dedupe by content hash) — both already transitive |
-| Charts | `fl_chart` **0.69.2** (isolated behind `PeriodBarChart`) |
+| Analytics | **calendar/week/month views, no chart widget** — the per-day bar chart (`PeriodBarChart`) was **deleted** (schema v8 refactor); the Tracking screen now renders a month **calendar** (Day), a 3-month-of-weeks list (Week), and a 12-month list (Month) folded from the same zero-filled per-day series. `fl_chart` 0.69.2 is still pinned in `pubspec.yaml` but is **no longer used by any `lib/` code** (a candidate to drop) |
 | Notifications | `flutter_local_notifications` **20.1.0** + `timezone` **0.10.1** + `flutter_timezone` **5.1.0** — per-book reminders, all behind `ReminderScheduler` (`core/notifications/`) |
 | Value objects | `Equatable` (no codegen) |
 | Dates | civil-date helpers in `core/utils/date_x.dart`; stored as ISO `yyyy-MM-dd` **TEXT** (`intl` available for display) |
@@ -105,16 +111,19 @@ lib/
                                   #   + armReminders post-runApp in its OWN try/catch (init isolation)
   app/
     app.dart                      # ReadLogApp = MaterialApp.router (light/dark, system)
-    router.dart                   # go_router routes (+ /habit/*, /settings, /not-found, 404 fallback)
-    home_shell.dart               # Scaffold + NavigationBar(Books | Habits | Stats) over IndexedStack
+    router.dart                   # go_router routes (+ /settings, /not-found, 404 fallback). NO /habit/* (removed v8)
+    home_shell.dart               # Scaffold + NavigationBar(Books | Tracking) over IndexedStack — 2 tabs (was 3;
+                                  #   "Stats" renamed "Tracking", Habits tab removed). Retains a lightweight
+                                  #   tab-switch callback seam for a future "X pages to go" nudge → Books
     not_found_page.dart           # 404
     db_recovery_screen.dart       # AC-18 recovery UI ("Try again")
     widgets/                      # today_total_app_bar (headline), settings_action
   core/
     di/locator.dart               # get_it registrations (DB, DAOs, repos, cubits) + clock/scheduler/id-gen/file-store seams
-    database/                     # Drift: AppDatabase (schemaVersion 3), tables, DAOs (+ habit_dao, reader_settings_dao),
-                                  #   migration (v1→v2, v2→v3), DatabaseOpenException. The id-gen seam is wired into
-                                  #   AppDatabase's CONSTRUCTOR (the v2→v3 UUID backfill runs before getIt exists)
+    database/                     # Drift: AppDatabase (schemaVersion 8), tables, DAOs (+ goal_dao, reader_settings_dao),
+                                  #   stepwise migrations (v1→…→v8; v7→v8 DROPs habits + CREATEs goals), DatabaseOpenException.
+                                  #   The id-gen seam is wired into AppDatabase's CONSTRUCTOR (the v2→v3 UUID backfill runs
+                                  #   before getIt exists). habit_dao.dart was DELETED with the Habits feature (v8)
     fb2/                          # PURE FB2 engine (no Flutter/Drift) — sp-r2
       fb2_parser.dart             #   XML → Fb2Document (nodes, TOC tree, binaries, totalChars); typed Fb2ParseException
       fb2_document.dart           #   plain isolate-transferable nodes/metadata/TOC value types
@@ -125,8 +134,8 @@ lib/
       reminder_scheduler.dart     #   interface + LocalNotificationsReminderScheduler + NoopReminderScheduler
       reminder_book.dart          #   minimal ReminderBook value type (keeps core/notifications book-agnostic)
     progress/                     # ProgressEngine (PURE): pagesReadForDay (the clamp) + recomputeBook (the one walk) + ReadingEntry
-    utils/                        # DateRange/Period, date_x (civilDate), Result, failures, id_generator (uuid seam),
-                                  #   zero_fill, hhmm  ← shared
+    utils/                        # DateRange/Period (+ navigable windows: monthGridDays/weeksIn/monthsIn + pure folds),
+                                  #   date_x (civilDate), Result, failures, id_generator (uuid seam), zero_fill, hhmm  ← shared
     theme/                        # M3 tokens, light/dark ThemeData, typography, spacing, reading_theme (reader palettes/fonts)
     widgets/                      # StatTile, EmptyState, AppTextField, ProgressBar, StreakChip, confirmDestructive()
     backup/                       # backup v3 (pure): snapshot.dart (generic per-table dump + reminder denylist),
@@ -145,42 +154,53 @@ lib/
       data/                       # ReaderRepositoryImpl (BookDao + BookFileStore), ReaderSettingsStoreImpl, fb2_parse_runner (isolate seam)
       presentation/{cubit,pages,widgets}   # ReaderCubit (load/scroll→page/settings/exit-commit), ReaderPage,
                                   #   reader_node_view (lazy Image.memory), controls overlay, TOC sheet, settings sheet, Save/Keep dialog
-    habits/                       # auto-derived reading goals + uHabits-style grid
-      domain/                     # Habit entity, HabitType {yesno,count} (single fromStorage/toStorage),
-                                  #   HabitEngine (PURE: isMet, bestStreak), HabitDay, HabitRepository (iface)
-      data/habit_repository_impl  #   CRUD + derived grid/streak (reuses ReadingEntryDao + ProgressEngine + HabitEngine)
-      presentation/{cubit,pages,widgets}   # HabitsCubit, HabitFormCubit, HabitDetailCubit;
-                                  #   HabitsPage/HabitDetailPage/HabitFormPage; HabitTile, HabitHistoryGrid, HabitDayCell
-    statistics/
-      domain/                     # StatisticsRepository (+ DayPages/BookPages)
-      data/                       # StatisticsRepositoryImpl — aggregation, zero-fill (shared helper), streak
-      presentation/{cubit,pages,widgets}   # TodayTotalCubit (app-wide), StatisticsCubit, charts, breakdown
+                                  # (the `habits/` feature was DELETED in v8 — replaced by the Goal folded into statistics)
+    statistics/                   # reading stats + the single daily Goal (folded in, NOT a separate feature — Eng A2)
+      domain/                     # StatisticsRepository (+ DayPages/BookPages/GoalDayMark + the goal methods),
+                                  #   Goal (period-keyed value object), GoalEngine (PURE: the ONE `isMet` rule — was HabitEngine)
+      data/                       # StatisticsRepositoryImpl — aggregation, zero-fill (shared helper), streak, goal CRUD +
+                                  #   per-day goal-met derivation (reuses sumByDateInRange + zeroFillByDate + GoalEngine.isMet)
+      presentation/{cubit,pages,widgets}   # TodayTotalCubit (app-wide), StatisticsCubit (two axes: period + navigable
+                                  #   anchor), GoalCubit (goal sheet); month_calendar_view (tri-state marks), weekly/monthly
+                                  #   totals views, period_navigator (next clamped at present), goal_edit_sheet, per_book_breakdown
     backup/
       data/backup_service.dart    # backup v3: schema-driven snapshot + zip-with-.fb2-files; atomic import
                                   #   (validate version → extract to tmp (zip-slip safe) → DB-txn restore + recompute
                                   #   via ProgressEngine.recomputeBook → atomic books/ dir swap → startup reconcile)
       presentation/{cubit,settings_page.dart}
-test/                             # mirrors lib/ (unit + bloc + widget); e2e/{golden_flow,habits_flow,fb2_golden_flow}_test.dart
-                                  #   (fb2_golden_flow = TC-R9-E2E-001: import→read→exit-commit→backup round-trip)
+test/                             # mirrors lib/ (unit + bloc + widget); e2e/{golden_flow,goals_flow,fb2_golden_flow}_test.dart
+                                  #   (fb2_golden_flow = TC-R9-E2E-001: import→read→exit-commit→backup round-trip;
+                                  #    goals_flow = TC-G-E2E-001: set goal→read→calendar tri-state marks→clear→marks gone,
+                                  #    headline unaffected, Day/Week/Month nav + next-clamp, backup round-trips the goal —
+                                  #    REPLACES the deleted habits_flow)
 integration_test/                 # device-grade gates: app_test.dart (engine money-path), reader_test.dart
                                   #   (TC-R9-INT-001 AC-PERF p95 frame < 16 ms — device-only)
 ```
 
-### Drift tables (schema v3)
+### Drift tables (schema v8)
 
-| Table | Purpose | v3 additions (over v2) |
-|-------|---------|--------------|
-| `Books` → `BookRow` | one row per tracked book | `+ uuid` (TEXT, **NOT NULL UNIQUE** — client-generated id; the backend seam), `+ format` (TEXT, default `'fb2'`), `+ filePath`/`+ fileHash` (TEXT null — the imported `.fb2` + its sha256), `+ totalChars` (INT, default 0 — synthetic-page input), `+ seriesName`/`+ seriesIndex` (TEXT null), `+ bookmarkOffset`/`+ confirmedOffset` (INT, default 0 — **char offsets**: resume position vs monotonic confirmed progress). `ReadingEntries` got `+ uuid` too. v2's reminder/category cols unchanged. |
-| `ReadingEntries` → `ReadingEntryRow` | one row per `(book, civil day)` — drives every stat **and** habit grid | `+ uuid` (backfilled) |
-| `Habits` → `HabitRow` | one row per reading **goal** definition (✓/✗ derived from `ReadingEntries`) | unchanged from v2 |
-| `ReaderSettings` → `ReaderSettingsRow` *(NEW)* | reader display/behaviour settings, keyed by **nullable `bookId`** (the `null` row = global default; a per-book row overrides field-by-field) | id, `bookId` INT null (UNIQUE), `fontScale` REAL, `fontFamily`/`themeMode`/`orientationLock` TEXT |
+The `@DriftDatabase` set is **Books, ReadingEntries, Goals, ReaderSettings, ReaderControls,
+Bookmarks, Highlights** (DAOs: BookDao, ReadingEntryDao, **GoalDao**, ReaderSettingsDao,
+ReaderControlsDao, BookmarksDao). The first four are summarised here (the reader-controls /
+bookmarks / highlights tables arrived in the v4→v7 reader epics — see the migration code for
+their columns).
 
-> **v2→v3 migration is additive + non-destructive** (AC-R17): legacy books are kept and stay fully
-> trackable (`format` defaults `'fb2'`, offsets `0`). `uuid` can't be added `NOT NULL UNIQUE` to a
-> populated table in one step — the migration adds it **nullable → backfills via the id-generator seam
-> (wired into `AppDatabase`'s constructor, NOT `getIt`, since migration runs before DI) → `CREATE
-> UNIQUE INDEX`**. Verified by a frozen v2 fixture (`test/helpers/v2_schema.dart` +
-> `app_database_migration_test.dart`, TC-R1-MIG-*).
+| Table | Purpose | Notes |
+|-------|---------|-------|
+| `Books` → `BookRow` | one row per tracked book | `uuid` (TEXT, **NOT NULL UNIQUE** — client-generated id; the backend seam), `format` (TEXT, default `'fb2'`), `filePath`/`fileHash` (TEXT null — the imported `.fb2` + its sha256), `totalChars` (INT, default 0 — synthetic-page input), `seriesName`/`seriesIndex` (TEXT null), `bookmarkOffset`/`confirmedOffset` (INT, default 0 — **char offsets**: resume position vs monotonic confirmed progress). The unused `categoryId` + reminder cols are retained. |
+| `ReadingEntries` → `ReadingEntryRow` | one row per `(book, civil day)` — drives every stat **and** the goal calendar marks | `uuid` (backfilled at v2→v3). Its per-day `pagesRead` is the single source the calendar / week / month totals fold from. |
+| `Goals` → `GoalRow` *(NEW v8 — replaced `Habits`)* | the single reading **goal** definition; its daily ✓/✗ is derived from `ReadingEntries` via `GoalEngine.isMet` | `id` PK, `period` **TEXT NOT NULL UNIQUE** (a stable token — `'daily'` is the only row built now; `'weekly'`/`'monthly'` are future rows with NO schema change), `targetPages` INT (`>= 1` validated at the repo/form, not a DB CHECK), `createdAt`/`updatedAt`. **No row = no goal**; clearing deletes the row. |
+| `ReaderSettings` → `ReaderSettingsRow` | reader display/behaviour settings, keyed by **nullable `bookId`** (the `null` row = global default; a per-book row overrides field-by-field) | id, `bookId` INT null (UNIQUE), font/theme/margin/spacing/etc. |
+
+> **v7→v8 migration drops `Habits` + creates `Goals`** (the only **destructive** step in the
+> history; everything else is additive). `if (from < 8)` runs `m.deleteTable('habits')` (drift emits
+> `DROP TABLE IF EXISTS` — FK-safe, idempotent, debug-logged) then `m.createTable(goals)`. The app is
+> unpublished/single-user, so any existing habit definitions are silently discarded (no habit→goal
+> carry-over); the reading-derived stats are unaffected. Earlier steps stay intact (v1→v2 habits +
+> reminders, v2→v3 the FB2 reader cols + the `uuid` nullable→backfill→`CREATE UNIQUE INDEX` dance,
+> v4→v7 the reader-controls/bookmarks/highlights tables). Each prior version is proved by a frozen
+> fixture (`test/helpers/v{1..7}_schema.dart` + `app_database_migration_test.dart`); the new v7 fixture
+> seeds habit rows and asserts they are GONE at v8 (TC-G-MIG-001).
 
 ---
 
@@ -196,9 +216,12 @@ integration_test/                 # device-grade gates: app_test.dart (engine mo
 - **One source of truth for math** — the `max(0, …)` day-delta clamp, `isValidPage`,
   and the per-book `recomputeBook` walk live in **exactly one place**:
   `lib/core/progress/progress_engine.dart`; the offset↔page mapping lives only in
-  `lib/core/fb2/synthetic_pages.dart`. Enforced by AC-NF5 grep tests
-  (`test/core/progress/ac_nf5_grep_test.dart`, TC-R9-GREP-001/002 +
-  `habit_engine_grep_test.dart`). Never duplicate the clamp or the recompute walk.
+  `lib/core/fb2/synthetic_pages.dart`; the single "goal met" rule (`GoalEngine.isMet`)
+  lives only in `lib/features/statistics/domain/goal_engine.dart`. Enforced by AC-NF5
+  grep tests (`test/core/progress/ac_nf5_grep_test.dart`, TC-R9-GREP-001/002) + the
+  relocated goal-met grep gate (`test/features/statistics/domain/goal_engine_grep_test.dart`,
+  TC-G-GREP-001 — path-asserts the one `isMet`, replacing the deleted `habit_engine_grep_test.dart`).
+  Never duplicate the clamp, the recompute walk, or the `isMet` rule.
 - **Dates** — a reading entry's `date` is a **local civil date stored as ISO
   `yyyy-MM-dd` TEXT** (timezone/DST-proof). Use `civilDate(DateTime)` /
   `parseCivilDate(String)` from `core/utils/date_x.dart`. "Today" always comes from
@@ -315,8 +338,8 @@ finished         — furthest CONFIRMED offset reaches totalChars (the C3 tail r
 
 **On exit/background** (`ReaderCubit.notifyExit`/`commitOnExit`), the tracker is settled
 and confirmed progress is committed **exactly once** through
-`updateCurrentPage(book, page-for-confirmed, now)` — so the headline / streaks / stats
-/ habits update with no engine change (AC-R16). If the reader skimmed **ahead** of
+`updateCurrentPage(book, page-for-confirmed, now)` — so the headline / streak / stats
+/ goal calendar marks update with no engine change (AC-R16). If the reader skimmed **ahead** of
 confirmed (`bookmarkPage > confirmedPage`), a conditional **Save (bookmark) / Keep
 (confirmed)** dialog is offered, default **Keep** (AC-R14). A deliberate re-read uses
 **`resetReadingProgress`** (transactional wipe + `confirmDestructive` blast-radius copy).
@@ -336,51 +359,69 @@ scroll; global+per-book settings · ADR-7 client UUID + injected id-generator se
 ADR-8 backup v3 (schema-driven snapshot + zip-with-files; recompute on import; reject
 newer; reminders excluded) · ADR-9 reader/library UI designer-owned.
 
+### Goals + analytics ADRs (schema v8 — `plans/2026-06-15/`)
+ADR-G1 **Habits → a single daily Goal** (a count-habit was already just a daily pages
+target on a ✓/✗ grid; collapsing it removed a nav tab, 3 cubits, detail/form pages,
+~17 test files, and the `Habits` table) · ADR-G2 Goal stored in a **period-keyed
+`Goals` table** (`'daily'` only now; weekly/monthly are future *rows*, the *logic* is
+NOT bought now) · ADR-G3 **`GoalEngine.isMet(target, dayTotal) => dayTotal >= target`**
+is the single "met" rule (a named static, grep-gated, path-asserted) · ADR-G4 goals
+**fold into the existing `StatisticsRepository`** (no separate `GoalRepository`) and
+live **inside the `statistics` feature** (no cross-feature import) · ADR-G5 the per-day
+bar chart is **replaced** by Day=month-calendar / Week=3-month-of-weeks / Month=12-months
+views; the per-book breakdown is retained · ADR-G6 navigation **clamps at the present**
+(no empty future windows) · ADR-G7 v7→v8 **DROPs `Habits`** (app unpublished → no
+carry-over) · ADR-G8 backup stays generic → `Goals` flows through with no backup-code
+change; an old backup's `habits` rows are silently dropped on import.
+
 ---
 
-## How a reading habit is evaluated
+## How a reading goal is evaluated
 
-Habits are **reading-only and auto-derived** — there is *no* per-day check-in to
-store or tap. A habit is just a goal definition (`Habit`: name, type, target). Its
+The Goal is **reading-only and auto-derived** — there is *no* per-day check-in to store
+or tap. A goal is just a daily target (`Goal`: a `period` token + `targetPages`); its
 daily ✓/✗ comes from the **global per-day total pages** (Σ across *all* books — two
-books both count) the rest of the app already computes.
+books both count) the rest of the app already computes. The math + the calendar marks
+live in `features/statistics` (folded in, not a separate feature).
 
 ```
-For habit H and civil day D:
-  dayTotal(D) = Σ pagesRead where date = D            (ReadingEntryDao.watchSumByDateInRange)
-  met(H, D)   = H.type == yesno ? dayTotal(D) > 0
-                                : dayTotal(D) >= H.targetPages   ← HabitEngine.isMet (THE one rule)
+For the daily goal G and civil day D:
+  dayTotal(D) = Σ pagesRead where date = D            (ReadingEntryDao.sumByDateInRange)
+  met(G, D)   = dayTotal(D) >= G.targetPages          ← GoalEngine.isMet (THE one rule)
 
-  grid          = [ HabitDay(D, met, isToday) for D in daysIn(range) ]   (zero-filled, DST-safe)
-  currentStreak = ProgressEngine.currentStreak(metDates, today)          ← REUSE (over MET-days)
-  bestStreak    = HabitEngine.bestStreak(metDates)                       (longest consecutive run)
+  marks  = [ GoalDayMark(D, pages, met) for D in daysIn(range) ]   (zero-filled, DST-safe)
+           (no goal set ⇒ every mark's `met` is null → counts render, no marks)
+  streak = ProgressEngine.currentStreak(metDates, today)          ← REUSE (over MET-days)
 ```
 
 Four non-obvious rules a future maintainer must **not** "fix":
 
-1. **"Met" is defined exactly once** — `HabitEngine.isMet` (`features/habits/domain/`).
-   It is pure (no Flutter/Drift, no `DateTime.now()`). A `count` habit with a null
-   target throws rather than counting as met. Enforced by a grep test (one `isMet`).
-2. **The streak is fed MET-days, not entry-days** — `currentStreak`/`bestStreak`
-   take `grid.where((d) => d.met)`, never `distinctEntryDates`. Feeding raw entry
-   dates would over-count a `count` habit (reading 10/day under a 50/day target is a
-   ✗, streak 0). `HabitEngine` deliberately does **not** redefine `currentStreak` —
-   it reuses `ProgressEngine.currentStreak` (the single streak definition).
-3. **Today is tri-state — never ✗** (`HabitDay.isToday`): met → ✓; today-not-yet-met
-   → **neutral** (the day hasn't passed); past-miss → ✗. The today cell and the
-   streak read the *same* `met(today)` boolean (the repo builds the grid once), so
-   they can never disagree.
-4. **Habit grids reuse the midnight-rollover seam** — `HabitsCubit`/`HabitDetailCubit`
-   re-anchor "today" on `AppLifecycleState.resumed` **and** the shared
-   `MidnightScheduler` timer that `TodayTotalCubit` uses (no duplicated `Timer`), so
-   an open app rolls the grid/streak over at midnight.
+1. **"Met" is defined exactly once** — `GoalEngine.isMet`
+   (`features/statistics/domain/goal_engine.dart`). It is pure (no Flutter/Drift, no
+   `DateTime.now()`) and a trivial `>=` kept as a NAMED static so the single-source grep
+   gate has something to assert (inlining the `>=` would defeat AC-G3). `targetPages >= 1`
+   is validated at the **repo/form** layer, never as a DB CHECK, so a `0` never reaches
+   the engine (where `0 >= 0` would be vacuously met).
+2. **The streak is fed MET-days, not entry-days** — `currentStreak` takes the days whose
+   `GoalDayMark.met == true`, never `distinctEntryDates`. Feeding raw entry dates would
+   over-count (reading 10/day under a 50/day target is a ✗, streak 0). The statistics
+   layer **reuses** `ProgressEngine.currentStreak` (the single streak definition) — it
+   never redefines it.
+3. **Today is tri-state — never ✗** (a presentation rule in `StatisticsCubit._metByDate` +
+   the `month_calendar_view` cell): a *past* day is a definite met `✓`/miss `✗`; **today
+   or any later day** that hasn't reached the target is **neutral** (the day isn't over),
+   never a ✗. The today cell and the streak read the *same* `met(today)` boolean.
+4. **The calendar reuses the midnight-rollover seam** — `StatisticsCubit` re-anchors
+   "today" on `AppLifecycleState.resumed` **and** the shared `MidnightScheduler` timer
+   that `TodayTotalCubit` uses (no duplicated `Timer`), so an open app rolls the marks /
+   streak over at midnight (AC-G8).
 
-A newly-created habit shows **retroactive** history immediately (its grid is derived
-from past reading — no backfill). Editing a `count` target **re-evaluates the whole
-history** by design (a `confirmDestructive(...)` warns; versioning is a TODO).
-Discoverability: an "Auto-tracked from your reading" subtitle + an "X pages to go
-today" nudge that routes to the **Books** tab. Full ASCII derivation in
-[`docs/architecture.md`](docs/architecture.md).
+Setting a goal shows **retroactive** marks immediately (they derive from past reading —
+no backfill); clearing the goal deletes the row and **all marks disappear** (the page
+counts remain — the calendar still renders). Editing the target **re-evaluates the whole
+history** by design. A lightweight **tab-switch callback** seam is retained for a future
+"X pages to go today" nudge that would route to the **Books** tab (the nudge itself is
+deferred). Full ASCII derivation in [`docs/architecture.md`](docs/architecture.md).
 
 ---
 
@@ -411,24 +452,30 @@ mirroring the `MidnightScheduler` pattern.
 
 ## Adding a Drift migration
 
-The DB is at **`schemaVersion 3`** (`lib/core/database/app_database.dart`). The
-**v1→v2** (habits + reminders) and **v2→v3** (FB2 reader: book `uuid`/`format`/file/
-chars/series/offset cols + `ReadingEntries.uuid` + the `ReaderSettings` table) migrations
-are both done — additive, non-destructive, guarded by `if (from < 2)` / `if (from < 3)`,
-each proved by a frozen prior-version fixture (`v1_schema.dart` / `v2_schema.dart` +
-`app_database_migration_test.dart`). The **`uuid NOT NULL UNIQUE` backfill** is the
-non-obvious one: nullable add → backfill via the **id-generator seam wired into
-`AppDatabase`'s constructor** (migration runs *before* `getIt` — never reach into the
-locator) → `CREATE UNIQUE INDEX`. To evolve the schema **further** (next is `3 → 4`):
+The DB is at **`schemaVersion 8`** (`lib/core/database/app_database.dart`). The upgrade
+path is stepwise + guarded by `if (from < N)`: **v1→v2** (habits + reminders), **v2→v3**
+(FB2 reader: book `uuid`/`format`/file/chars/series/offset cols + `ReadingEntries.uuid` +
+the `ReaderSettings` table), **v4→v7** (the reader-controls / bookmarks / highlights
+epics), and **v7→v8** (the goals-and-analytics refactor: **DROP `Habits` + CREATE
+`Goals`**). Every step except v7→v8 is additive/non-destructive; each prior version is
+proved by a frozen fixture (`v{1..7}_schema.dart` + `app_database_migration_test.dart`).
+Two non-obvious ones: the **`uuid NOT NULL UNIQUE` backfill** (v2→v3) — nullable add →
+backfill via the **id-generator seam wired into `AppDatabase`'s constructor** (migration
+runs *before* `getIt` — never reach into the locator) → `CREATE UNIQUE INDEX`; and the
+**v7→v8 DROP** — `m.deleteTable('habits')` (drift emits `DROP TABLE IF EXISTS`, FK-safe,
+idempotent, debug-logged) then `m.createTable(goals)`. (Note the v1→v2 step now creates
+`habits` via **raw SQL** of its frozen DDL, since the `Habits` table class was deleted
+from `tables.dart` — a long pre-v2→v8 upgrade thus creates-then-drops it, which is
+correct.) To evolve the schema **further** (next is `8 → 9`):
 
 1. Edit `core/database/tables.dart` (add column/table/index).
-2. **Bump `schemaVersion`** in `AppDatabase` (`3 → 4`).
-3. Add a new `if (from < 4) { … }` step in `MigrationStrategy.onUpgrade(m, from, to)`
-   (leave the `from < 2` / `from < 3` steps intact); keep `beforeOpen`'s
+2. **Bump `schemaVersion`** in `AppDatabase` (`8 → 9`).
+3. Add a new `if (from < 9) { … }` step in `MigrationStrategy.onUpgrade(m, from, to)`
+   (leave the `from < 2` … `from < 8` steps intact); keep `beforeOpen`'s
    `PRAGMA foreign_keys = ON`. A NOT NULL column added to a non-empty table needs a
    `withDefault(...)`; a `NOT NULL UNIQUE` id needs the nullable→backfill→index dance.
 4. Regenerate: `fvm dart run build_runner build --delete-conflicting-outputs`.
-5. Add a migration test opening a prior-version DB (follow the `v2_schema.dart`
+5. Add a migration test opening a prior-version DB (follow the `v7_schema.dart`
    fixture pattern — Drift's `SchemaVerifier` infra is deferred).
 6. **Backup v3 needs no edit** for a new table/column — the snapshot is generic; just
    confirm the schema-coverage guard (TC-R8-SNAP-004) still passes (a new field is
@@ -463,6 +510,14 @@ AC-BACKUP-CRASHSAFE):
 The full export→wipe→import round-trip (lossless + recomputed + files restored +
 reminders absent) is proven headlessly by `test/e2e/fb2_golden_flow_test.dart` step 8.
 
+**Goals + the dropped `Habits` (schema v8) need no backup-code change** — the snapshot is
+generic, so a `Goals` row round-trips automatically (proven by `test/e2e/goals_flow_test.dart`
+step 7 + `backup_service_goals_test.dart`). Importing an **old** backup whose snapshot still
+contains a populated `habits` array succeeds with **no throw**: the import iterates the
+**live** tables, and `habits` no longer exists, so those rows are silently ignored (a
+regression test, not new code). The schema-coverage guard self-updates from the live
+schema, so the `goals` columns are auto-covered with no new denylist entry.
+
 ---
 
 ## Out of scope
@@ -471,19 +526,26 @@ Backend / sync / auth · multi-device · **EPUB / PDF** formats (FB2 ships; EPUB
 near-clone of the pure-Dart path, PDF would need a native raster path — TODO-F2) ·
 footnote/table/verse **popups & rich layout** (they degrade legibly today — TODO-F1) ·
 tags/genres · social · **backdated logging UI** (schema ready, needs a forward
-cross-day `pagesRead` recompute) · **"merge" import** (only "replace" ships). **Web is
-unsupported** — Drift's native SQLite needs `dart:ffi`, so the target is Android
+cross-day `pagesRead` recompute) · **"merge" import** (only "replace" ships) ·
+**weekly/monthly goal LOGIC + UI** (the `Goals` table's `period` column makes the
+*storage* extensible — `'weekly'`/`'monthly'` are future rows with NO schema change — but
+a period-aware `isMet`/marking + a different nudge are a future *additive* change, not
+bought now) · the optional **"X pages to go today" nudge** (the tab-switch seam is in
+place; the nudge itself is deferred) · per-book goals · goal history/versioning · goal
+reminders · **the old Habits feature** (replaced by the Goal — schema v8, 2026-06-15).
+**Web is unsupported** — Drift's native SQLite needs `dart:ffi`, so the target is Android
 (`flutter build apk`).
 
 > **No longer out of scope:** **FB2 e-book reading** + a cover-card library shipped
-> 2026-06-05 (the in-app reader now *drives* the reading metrics). Reading
-> **habits**/goals and per-book **reminders** shipped 2026-06-04.
+> 2026-06-05 (the in-app reader now *drives* the reading metrics). The single daily
+> **reading Goal** + the calendar/week/month **Tracking analytics** shipped 2026-06-15
+> (replacing the auto-derived Habits). Per-book **reminders** shipped 2026-06-04.
 
-**Category hook (deferred feature):** nullable `Books.categoryId` /
-`Habits.categoryId` columns + backup fields already landed (always `null`), and the
-habit read-path takes an inert `categoryId` param. The category *feature* (a
-`Categories` table + category-scoped habits) is **deferred** — it is now a pure
-**additive** change with no schema/backup bump. Do not remove the unused columns.
+**Category hook (deferred feature):** the nullable `Books.categoryId` column + its backup
+field already landed (always `null`). The category *feature* (a `Categories` table +
+category-scoped books/goals) is **deferred** — a pure **additive** change with no
+schema/backup bump. Do not remove the unused column. (The old `Habits.categoryId` column
+went away with the `Habits` table at v8.)
 
 All open/deferred work — including the migrated MVP items (backdated logging; "pages
 left · ETA"; personal-best day) — is tracked in [`TODOS.md`](TODOS.md).
@@ -492,19 +554,23 @@ left · ETA"; personal-best day) — is tracked in [`TODOS.md`](TODOS.md).
 
 ## Status
 
-**FB2 Reader + Library shipped (2026-06-05).** **709 tests green** · `flutter analyze`
-0 issues · `dart format` idempotent · `ProgressEngine` + `SyntheticPages` +
-`ReadingTracker` + `Fb2Parser` + `Fb2Metadata` coverage 100% · **QA health score
-97/100 → SHIP** (`plans/2026-06-05/qa-report.md`). 0 Critical/High/Medium findings;
-two documented Low items (both no-action). The headless FB2 golden flow
-(`fb2_golden_flow_test.dart`, TC-R9-E2E-001) exercises import→read→exit-commit→backup
-round-trip end-to-end. The one device-gated item is the **AC-PERF p95-frame gate**
-(`integration_test/reader_test.dart`, TC-R9-INT-001 — run on an emulator; CI has none),
-exactly like the MVP's AC-NF6 deferral. Schema is at **v3** (migrations v1→v2→v3,
-fixture-verified); backup is **v3** (zip-with-files, replaces JSON). Prior baselines:
-Habits + Reminders 522 green / QA 97 (`plans/2026-06-04/`); MVP 301 green / QA 96
-(`plans/2026-06-01/`). `flutter build apk --debug` is the canonical device build — see
-the devops notes below.
+**Reading Goals + Analytics refactor shipped (2026-06-15).** Habits → a single daily
+**Goal** painted as tri-state ✓/neutral/✗ marks on the statistics **month calendar**; the
+Tracking screen is Day = month-calendar / Week = 3-month-of-weeks / Month = 12-months
+(the per-day bar chart removed); nav dropped to **2 tabs** (Books · Tracking); schema
+bumped to **v8** (DROP `Habits`, CREATE `Goals`). **1037 tests green** · `flutter analyze`
+0 issues · `dart format` idempotent · the pure cores (`ProgressEngine`, `SyntheticPages`,
+`ReadingTracker`, `Fb2Parser`, `Fb2Metadata`, `GoalEngine`) at 100% coverage. The headless
+goals golden flow (`goals_flow_test.dart`, TC-G-E2E-001) exercises set-goal → read →
+calendar marks → clear → marks-gone with the headline unaffected, the Day/Week/Month nav +
+next-clamp, and a backup round-trip of the `Goals` row, end-to-end. The one device-gated
+item remains the **AC-PERF p95-frame gate** (`integration_test/reader_test.dart`,
+TC-R9-INT-001 — run on an emulator; CI has none), exactly like the MVP's AC-NF6 deferral.
+Schema is at **v8** (migrations v1→…→v8, fixture-verified); backup is **v3** (zip-with-files,
+replaces JSON; `Goals` flows through generically). Prior baselines: **FB2 Reader + Library**
+709 green / QA 97 (`plans/2026-06-05/`); Habits + Reminders 522 green / QA 97
+(`plans/2026-06-04/`); MVP 301 green / QA 96 (`plans/2026-06-01/`). `flutter build apk
+--debug` is the canonical device build — see the devops notes below.
 
 ---
 

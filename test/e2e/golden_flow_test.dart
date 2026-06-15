@@ -196,13 +196,26 @@ void main() {
       final statsCubit = getIt<StatisticsCubit>();
       final loaded = await loadedStats(statsCubit);
       expect(loaded.period, Period.day);
-      expect(loaded.total, 45, reason: 'AC-10: day total');
+      expect(loaded.total, 45, reason: 'AC-10: day total (June month)');
       expect(
         loaded.breakdown.map((b) => (b.bookId, b.pages)).toList(),
         [(book1, 35), (book2, 10)],
       );
-      expect(loaded.series.length, 7);
-      expect(loaded.series.last.pages, 45);
+      // New Day semantics: the series is the whole anchor month (June → 30 days,
+      // zero-filled). All reading is on 2026-06-01 (the month's first day).
+      expect(loaded.series.length, 30);
+      expect(loaded.series.first.date, DateTime(2026, 6, 1));
+      expect(
+        loaded.series.first.pages,
+        45,
+        reason: 'all reading lands on 06-01',
+      );
+      expect(loaded.series.last.date, DateTime(2026, 6, 30));
+      expect(
+        loaded.series.fold<int>(0, (a, d) => a + d.pages),
+        45,
+        reason: 'the month series sums to the day total',
+      );
       expect(loaded.series.every((d) => d.pages >= 0), isTrue);
 
       // ---- Step 7: finish book #2 (page == total) → Finished; un-finish ----

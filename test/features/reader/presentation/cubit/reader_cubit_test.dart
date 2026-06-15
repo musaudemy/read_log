@@ -945,8 +945,7 @@ void main() {
   // live (AC-7A / TC-ORIENT-CUBIT-001).
   // ===========================================================================
   group('Task 7 orientation (TC-ORIENT-CUBIT)', () {
-    test(
-        'TC-ORIENT-CUBIT-001: setOrientation persists per book + applies live',
+    test('TC-ORIENT-CUBIT-001: setOrientation persists per book + applies live',
         () async {
       final cubit = build();
       await cubit.open(7);
