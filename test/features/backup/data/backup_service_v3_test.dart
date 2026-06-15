@@ -523,6 +523,83 @@ void main() {
   });
 
   // -------------------------------------------------------------------------
+  // TC-MARKFIN-BACKUP-001 (AC-6D): a finished-with-NO-entries book (the
+  // markFinished state — decision 4) survives export→import still finished. The
+  // zero-entry preserve fix skips the recompute UPDATE (recompute over an empty
+  // sequence would un-finish it, returning currentPage=startPage/finished=false)
+  // and keeps the snapshot-restored current_page / finished_at.
+  // -------------------------------------------------------------------------
+  test(
+      'TC-MARKFIN-BACKUP-001: finished-no-entries book stays finished on import',
+      () async {
+    final id = await seedBookWithFile(totalPages: 100);
+    // Apply the EXACT markFinished output directly on the row (no entries):
+    //   currentPage = totalPages, finishedAt set, offsets = totalChars.
+    await db.bookDao.updateById(
+      id,
+      BooksCompanion(
+        currentPage: const Value(100),
+        finishedAt: Value(DateTime(2026, 6, 5, 9)),
+        confirmedOffset: const Value(90000),
+        bookmarkOffset: const Value(90000),
+      ),
+    );
+    // Precondition: zero reading entries (the markFinished invariant).
+    expect(await count('reading_entries'), 0);
+
+    final zip = await service.exportToBytes();
+
+    // Wipe DB + files, then import.
+    await db.customStatement('DELETE FROM reading_entries');
+    await db.customStatement('DELETE FROM books');
+    if (booksDir.existsSync()) booksDir.deleteSync(recursive: true);
+
+    await service.importFromBytes(zip);
+
+    // Still finished — recompute did NOT fabricate entries or un-finish it.
+    final book = await bookRow(id);
+    expect(book['current_page'], 100); // == totalPages (preserved)
+    expect(book['finished_at'], isNotNull); // finished instant preserved
+    expect(book['confirmed_offset'], 90000); // == totalChars (round-tripped)
+    expect(book['bookmark_offset'], 90000);
+    // Still zero reading entries — none were fabricated by the recompute.
+    expect(await count('reading_entries'), 0);
+  });
+
+  // -------------------------------------------------------------------------
+  // AC-6D control: a RESET book (zero-entry too, but currentPage=startPage /
+  // finishedAt=null in the snapshot) is unaffected by the preserve — it stays
+  // not-finished after import (preserving yields the identical values).
+  // -------------------------------------------------------------------------
+  test('AC-6D control: a reset (zero-entry) book stays not-finished on import',
+      () async {
+    final id = await seedBookWithFile(totalPages: 100, startPage: 0);
+    // The reset state: currentPage=startPage, finishedAt=null, offsets=0, no
+    // entries (exactly what resetReadingProgress leaves).
+    await db.bookDao.updateById(
+      id,
+      const BooksCompanion(
+        currentPage: Value(0),
+        finishedAt: Value(null),
+        confirmedOffset: Value(0),
+        bookmarkOffset: Value(0),
+      ),
+    );
+    expect(await count('reading_entries'), 0);
+
+    final zip = await service.exportToBytes();
+    await db.customStatement('DELETE FROM reading_entries');
+    await db.customStatement('DELETE FROM books');
+    if (booksDir.existsSync()) booksDir.deleteSync(recursive: true);
+    await service.importFromBytes(zip);
+
+    final book = await bookRow(id);
+    expect(book['current_page'], 0); // startPage (preserved, == recompute)
+    expect(book['finished_at'], isNull); // still not finished
+    expect(await count('reading_entries'), 0);
+  });
+
+  // -------------------------------------------------------------------------
   // TC-R8-SVC-010: single math home — the service does the recompute via
   // ProgressEngine.recomputeBook (no second walk). Asserted at the source level
   // by the grep guard (TC-R9-GREP-002); here we assert the BEHAVIOUR matches the

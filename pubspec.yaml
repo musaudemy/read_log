@@ -87,6 +87,16 @@ dependencies:
   # perturbing the analyzer-7 / test / drift pins (Eng Review gate). Revisit only
   # alongside the drift/analyzer line.
   archive: ^4.0.9
+  # scrollable_positioned_list pinned to 0.3.8 (Google/flutter.dev-maintained):
+  # the reader's index-based jump/restore mechanism — the publish-blocker
+  # navigation fix (reader-fixes Task 2). It replaces the fragile estimated-
+  # `maxScrollExtent` + render-tree introspection with `ItemScrollController`'s
+  # exact `jumpTo`/`scrollTo(index:)` + an `ItemPositionsListener` for the
+  # top-visible item. `pub get` resolved 0.3.8 WITHOUT moving the analyzer-7 /
+  # test / test_api / drift / drift_dev lock lines (AC-NF3 gate — diffed against
+  # HEAD: all five unchanged); its only transitive is `diffutil_dart` (a pure
+  # leaf). Pinned exactly (not `^`) so the gated resolution can't drift.
+  scrollable_positioned_list: 0.3.8
 
 dev_dependencies:
   flutter_test:

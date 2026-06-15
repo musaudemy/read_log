@@ -7,7 +7,9 @@ import 'package:path_provider/path_provider.dart';
 
 import '../utils/id_generator.dart';
 import 'daos/book_dao.dart';
+import 'daos/bookmarks_dao.dart';
 import 'daos/habit_dao.dart';
+import 'daos/reader_controls_dao.dart';
 import 'daos/reader_settings_dao.dart';
 import 'daos/reading_entry_dao.dart';
 import 'database_open_exception.dart';
@@ -23,8 +25,23 @@ part 'app_database.g.dart';
 /// (AC-03). Opening is wrapped so any failure surfaces as a named
 /// [DatabaseOpenException] (AC-18 / F4).
 @DriftDatabase(
-  tables: [Books, ReadingEntries, Habits, ReaderSettings],
-  daos: [BookDao, ReadingEntryDao, HabitDao, ReaderSettingsDao],
+  tables: [
+    Books,
+    ReadingEntries,
+    Habits,
+    ReaderSettings,
+    ReaderControls,
+    Bookmarks,
+    Highlights,
+  ],
+  daos: [
+    BookDao,
+    ReadingEntryDao,
+    HabitDao,
+    ReaderSettingsDao,
+    ReaderControlsDao,
+    BookmarksDao,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   /// Opens the database on the given [executor]. Used by the production factory
@@ -49,7 +66,7 @@ class AppDatabase extends _$AppDatabase {
   final IdGenerator _newId;
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -131,12 +148,91 @@ class AppDatabase extends _$AppDatabase {
               "UPDATE books SET format = 'legacy' WHERE format = 'fb2'",
             );
           }
+          // v3 → v4 (reader side margins — reader-polish-2 Task B). Purely
+          // ADDITIVE and non-destructive (AC-P6): a single `readingMargin TEXT`
+          // column on `reader_settings`. It carries the column default `'none'`
+          // (AC-P4) so the `ADD COLUMN` backfills every pre-existing per-book /
+          // global settings row without failing on a populated table (the same
+          // default discipline as the v2/v3 additions — Eng A-4.2). No backfill
+          // loop / index dance is needed (it is not a unique id).
+          //
+          // GUARD: `m.createTable(readerSettings)` in the `from < 3` step above
+          // uses the *current* (v4) table definition, so when upgrading from a
+          // pre-v3 DB the `reader_settings` table is already created WITH
+          // `reading_margin`. We therefore only ADD the column when the table
+          // predates it — i.e. it is genuinely missing (a `from == 3` upgrade).
+          // Probing the live columns (rather than gating on `from`) keeps this
+          // correct regardless of the upgrade path.
+          if (from < 4 &&
+              !await _columnExists(readerSettings, 'reading_margin')) {
+            await m.addColumn(readerSettings, readerSettings.readingMargin);
+          }
+          // v4 → v5 (configurable reading controls — Epic A / A0b). Purely
+          // ADDITIVE and non-destructive (AC-NF): a single new global-config
+          // table. The migration creates it **empty** — the default row is
+          // materialised lazily by `ReaderControlsStore` on first read (NOT
+          // here), so the migration and the store can never double-insert the
+          // single row (ADR-A2 / TC-A-MIG-002). No data backfill, no index dance
+          // (it is a single-row id-keyed table). Mirrors the `from < 2`
+          // `createTable(habits)` shape.
+          if (from < 5) {
+            await m.createTable(readerControls);
+          }
+          // v5 → v6 (user bookmarks + highlights — Epic C / ADR-C6). Purely
+          // ADDITIVE and non-destructive (AC-NF): two new content tables, each
+          // FK-cascaded to Books so deleting a book drops its bookmarks/
+          // highlights (AC-C7 keeps these SEPARATE from the resume/progress
+          // offsets on Books — the migration never touches `bookmark_offset`/
+          // `confirmed_offset`). The tables are created EMPTY (no fabricated
+          // rows — TC-C-MIG-002); user bookmarks/highlights appear only when the
+          // user creates them. Mirrors the `from < 2` `createTable(habits)` shape.
+          if (from < 6) {
+            await m.createTable(bookmarks);
+            await m.createTable(highlights);
+          }
+          // v6 → v7 (reader body weight + line spacing — reader-display-2).
+          // Purely ADDITIVE and non-destructive: two nullable `fontWeight` /
+          // `lineSpacing` TEXT columns on `reader_settings`. They are NULLABLE
+          // (inherit semantics — the field-level merge reads `null` as "inherit"),
+          // so the `ADD COLUMN` backfills every pre-existing per-book / global
+          // settings row as `null` with no default needed; no backfill loop /
+          // index dance (they are not unique ids).
+          //
+          // GUARD (mirrors the v3→v4 `reading_margin` shape): when upgrading from
+          // a pre-v6 DB the `from < 6` step's `createTable`/`createAll` already
+          // built `reader_settings` with the *current* (v7) definition — so the
+          // columns are present. Probe the live columns (rather than gating on
+          // `from`) so we only ADD them when genuinely missing (a `from == 6`
+          // upgrade), correct on every upgrade path.
+          if (from < 7) {
+            if (!await _columnExists(readerSettings, 'font_weight')) {
+              await m.addColumn(readerSettings, readerSettings.fontWeight);
+            }
+            if (!await _columnExists(readerSettings, 'line_spacing')) {
+              await m.addColumn(readerSettings, readerSettings.lineSpacing);
+            }
+          }
         },
         beforeOpen: (details) async {
           // Required for ON DELETE CASCADE (Books → ReadingEntries).
           await customStatement('PRAGMA foreign_keys = ON');
         },
       );
+
+  /// Whether [table] currently has a column named [columnName] (via
+  /// `PRAGMA table_info`). Used by the v3→v4 step to skip the `reading_margin`
+  /// ADD COLUMN when the `reader_settings` table was just created with it (the
+  /// `from < 3` `createTable` uses the current v4 definition — see the guard at
+  /// its call site). Robust to the upgrade path (pre-v3 vs exactly-v3).
+  Future<bool> _columnExists(
+    TableInfo<Table, dynamic> table,
+    String columnName,
+  ) async {
+    final rows = await customSelect(
+      'PRAGMA table_info("${table.actualTableName}")',
+    ).get();
+    return rows.any((r) => r.read<String>('name') == columnName);
+  }
 
   /// Backfills a fresh UUID (via the injected [_newId] seam) into [uuidColumn]
   /// for **every** existing row of [table], keyed by [idColumn]. Used by the

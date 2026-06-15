@@ -107,6 +107,75 @@ class Books extends Table {
   IntColumn get confirmedOffset => integer().withDefault(const Constant(0))();
 }
 
+/// One row per user-created **navigation bookmark** (Epic C / ADR-C3 — schema
+/// v6). Fully SEPARATE from the single [Books.bookmarkOffset] resume position:
+/// a book may have many of these, each marking a place the user wants to return
+/// to. The domain value object is named `UserBookmark` (NOT `Bookmark`) so the
+/// multi-bookmark feature can never be conflated with the resume offset in code.
+///
+/// A bookmark is just `(book, charOffset, title, createdAt)`: the [charOffset]
+/// is the global char position to jump to; the [title] is the auto-label (page
+/// number or selected snippet — no typed notes in v1, ADR-C4).
+@DataClassName('BookmarkRow')
+class Bookmarks extends Table {
+  /// Surrogate primary key.
+  IntColumn get id => integer().autoIncrement()();
+
+  /// FK to the owning book. `ON DELETE CASCADE` so deleting a book removes its
+  /// bookmarks (requires `PRAGMA foreign_keys = ON`, asserted on open — AC-C7
+  /// keeps this table independent of the resume/progress offsets on [Books]).
+  IntColumn get bookId =>
+      integer().references(Books, #id, onDelete: KeyAction.cascade)();
+
+  /// The global char offset this bookmark marks (the jump target — ADR-C2). The
+  /// device/reflow-independent position, like the resume/confirmed offsets.
+  IntColumn get charOffset => integer()();
+
+  /// The auto-label shown in the bookmarks sheet ("Page N" for a page bookmark,
+  /// the selected snippet for a selection bookmark — ADR-C4).
+  TextColumn get title => text()();
+
+  /// When the bookmark was created (drives list display; injected-clock sourced).
+  DateTimeColumn get createdAt => dateTime()();
+}
+
+/// One row per user-created **highlight** (Epic C / ADR-C2 — schema v6): a
+/// colored span over a char range, rendered as a background behind the text.
+///
+/// A highlight is `(book, [startOffset, endOffset), colorId, snippet, createdAt)`
+/// where `startOffset < endOffset`, [colorId] is the 4-color palette index
+/// (`0..3` — yellow/green/blue/pink, the render colors come from
+/// `reading_theme.dart` in a later stage), and [snippet] is the highlighted text
+/// kept for the list label. Like [Bookmarks], it is fully separate from the
+/// [Books] resume/progress offsets (AC-C7).
+@DataClassName('HighlightRow')
+class Highlights extends Table {
+  /// Surrogate primary key.
+  IntColumn get id => integer().autoIncrement()();
+
+  /// FK to the owning book. `ON DELETE CASCADE` so deleting a book removes its
+  /// highlights (requires `PRAGMA foreign_keys = ON`).
+  IntColumn get bookId =>
+      integer().references(Books, #id, onDelete: KeyAction.cascade)();
+
+  /// Inclusive start char offset of the highlighted span (`start < end`).
+  IntColumn get startOffset => integer()();
+
+  /// Exclusive end char offset of the highlighted span.
+  IntColumn get endOffset => integer()();
+
+  /// The 4-color palette index (`0..3`). The actual render color is resolved
+  /// (day/night aware) by the palette in a later stage; here it is just the int.
+  IntColumn get colorId => integer()();
+
+  /// The highlighted text, kept for the bookmarks-sheet list label (ADR-C4).
+  TextColumn get snippet => text()();
+
+  /// When the highlight was created. The most-recent highlight's [colorId] is
+  /// the derived "last-used color" (ADR-C4 — no extra column).
+  DateTimeColumn get createdAt => dateTime()();
+}
+
 /// One row per user-defined reading **goal** (a "habit"). There is **no**
 /// per-day check-in table — the daily ✓/✗ grid is *derived* from
 /// [ReadingEntries] via `HabitEngine.isMet` (parent decision: fully derived).
@@ -220,6 +289,34 @@ class ReaderSettings extends Table {
   /// `null` to inherit.
   TextColumn get orientationLock => text().nullable()();
 
+  // ---- v4 (reader side margins — reader-polish-2 Task B) --------------------
+
+  /// Reading side-margin token (`'none'` | `'small'` | `'medium'` | `'large'`)
+  /// — drives the reader body's horizontal padding (reader-polish-2 AC-P3/P4).
+  /// **Defaults `'none'`** (no left/right gutter — the explicit owner ask,
+  /// AC-P4) so the v3→v4 `ADD COLUMN` backfills existing rows without failing on
+  /// a populated table (Eng A-4.2). NOT nullable — it carries the inherit-able
+  /// default directly; the codec maps any unknown/empty token back to `none`.
+  TextColumn get readingMargin => text().withDefault(const Constant('none'))();
+
+  // ---- v7 (reader body weight + line spacing — reader-display-2) ------------
+  //
+  // Two NULLABLE display tokens added by the v6→v7 migration (each guarded by
+  // `_columnExists`), mirroring the field-level inherit model: `null` means
+  // "inherit" (per-book ?? global ?? hardcoded default), exactly like the other
+  // nullable reader-settings fields. The codec maps any unknown/empty token back
+  // to its default (`regular` / `normal`).
+
+  /// Body font-weight token (`'light'` | `'regular'` | `'medium'` |
+  /// `'semibold'`) — the base weight body prose renders at (reader-display-2), or
+  /// `null` to inherit. Resolved to a [FontWeight] by the reader.
+  TextColumn get fontWeight => text().nullable()();
+
+  /// Line-spacing token (`'tight'` | `'normal'` | `'relaxed'` | `'loose'`) — the
+  /// body prose line-height (reader-display-2), or `null` to inherit. Resolved to
+  /// a height multiplier by the reader.
+  TextColumn get lineSpacing => text().nullable()();
+
   /// At most one settings row per book (and one global `null` row). Enforced as
   /// a uniqueness constraint; SQLite's NULL-distinct semantics keep the single
   /// global row valid alongside it.
@@ -227,4 +324,56 @@ class ReaderSettings extends Table {
   List<Set<Column>> get uniqueKeys => [
         {bookId},
       ];
+}
+
+/// The **single-row, global** reading-controls configuration (Epic A / ADR-A2 —
+/// schema v5). Unlike [ReaderSettings] there is no per-book variant this round
+/// (owner: global only); the whole table is one row keyed `id == 1`, upserted by
+/// the `ReaderControlsDao`. The two tap maps are stored as a compact **CSV of
+/// action tokens** (`ReaderControlsCodec`); `tapGridColumns`/`tapGridRows` are
+/// stored alongside so a future grid resize makes a stale map detectable. This
+/// is a typed table (every column its own field), NOT a key-value blob.
+///
+/// The migration creates this table **empty**; the `ReaderControlsStore` lazily
+/// inserts the default row on first read (so the default row is materialised in
+/// exactly one place — no double-insert).
+@DataClassName('ReaderControlsRow')
+class ReaderControls extends Table {
+  /// Surrogate primary key. The single global row is always `id == 1` (the DAO
+  /// upserts by this id), so the table holds at most one row.
+  IntColumn get id => integer().autoIncrement()();
+
+  /// Whether the volume keys run their mapped actions (master on/off — AC-A1).
+  /// Defaults `true` (carries a SQL default so the table-create / any future
+  /// ADD COLUMN backfills cleanly).
+  BoolColumn get volumeKeysEnabled =>
+      boolean().withDefault(const Constant(true))();
+
+  /// The volume-**up** action token (e.g. `'scrollUp'`). Stored as TEXT via
+  /// [ReaderAction]'s stable token (unknown → `none` on decode).
+  TextColumn get volumeUpAction =>
+      text().withDefault(const Constant('scrollUp'))();
+
+  /// The volume-**down** action token (default `'scrollDown'`).
+  TextColumn get volumeDownAction =>
+      text().withDefault(const Constant('scrollDown'))();
+
+  /// The tap-grid column count (default 10). Persisted so a stale map (dims
+  /// mismatch) resets rather than mis-indexing (codec).
+  IntColumn get tapGridColumns => integer().withDefault(const Constant(10))();
+
+  /// The tap-grid row count (default 9).
+  IntColumn get tapGridRows => integer().withDefault(const Constant(9))();
+
+  /// The single-tap map as a CSV of action tokens (one per cell, row-major).
+  /// Defaults empty TEXT; the codec rebuilds the default map from an empty /
+  /// wrong-length CSV.
+  TextColumn get tapSingleMap => text().withDefault(const Constant(''))();
+
+  /// The double-tap map as a CSV of action tokens.
+  TextColumn get tapDoubleMap => text().withDefault(const Constant(''))();
+
+  /// The in-app brightness dimmer level (`1.0` = no dim, floor `0.15`). Defaults
+  /// `1.0`; the config value object clamps the range.
+  RealColumn get brightness => real().withDefault(const Constant(1.0))();
 }

@@ -364,6 +364,20 @@ class BackupService {
       final orderedEndPages =
           ordered.map((e) => _asInt(e['end_page']) ?? 0).toList();
 
+      // Zero-entry preserve (AC-6D). `recomputeBook` over an EMPTY sequence
+      // returns `currentPage = startPage`, `finished = false` — which would
+      // **un-finish** a `markFinished` book (finished, but with no reading
+      // entries by design — decision 4). There is nothing to recompute from, so
+      // we SKIP the book-row UPDATE entirely and keep the snapshot-restored
+      // `current_page` / `finished_at`. A reset book (also zero-entry, but its
+      // snapshot already has `currentPage = startPage` / `finishedAt = null`) is
+      // unaffected — preserving yields the identical values. Books WITH entries
+      // recompute exactly as before (the "never trust derived values" rule holds
+      // — TC-R8-SVC-002). No entries also means no per-entry pagesRead to write.
+      if (orderedEndPages.isEmpty) {
+        continue;
+      }
+
       final result = ProgressEngine.recomputeBook(
         startPage: startPage,
         totalPages: totalPages,

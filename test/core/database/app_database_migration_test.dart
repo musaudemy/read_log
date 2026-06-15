@@ -12,6 +12,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:read_log/core/database/app_database.dart';
+import 'package:read_log/core/database/daos/book_dao.dart';
+import 'package:read_log/core/database/daos/reader_settings_dao.dart';
 import 'package:read_log/core/notifications/reminder_scheduler.dart';
 import 'package:read_log/core/utils/id_generator.dart';
 import 'package:read_log/features/books/data/book_repository_impl.dart';
@@ -23,6 +25,17 @@ import '../../helpers/fake_id_generator.dart';
 // `driftEpochSeconds` so the v2 fixture's copy is the unambiguous one.
 import '../../helpers/v1_schema.dart' hide driftEpochSeconds;
 import '../../helpers/v2_schema.dart';
+// v3 fixture (v3->v4 group). Hide its duplicate `driftEpochSeconds` so the v2
+// copy stays the unambiguous one (the v3->v4 group doesn't need raw epochs).
+import '../../helpers/v3_schema.dart' hide driftEpochSeconds;
+// v4 fixture (v4->v5 group). Hide its duplicate `driftEpochSeconds` so the v2
+// copy stays the unambiguous one.
+import '../../helpers/v4_schema.dart' hide driftEpochSeconds;
+// v5 fixture (v5->v6 group — Epic C). Hide its duplicate `driftEpochSeconds`.
+import '../../helpers/v5_schema.dart' hide driftEpochSeconds;
+// v6 fixture (v6->v7 group — reader-display-2). Hide its duplicate
+// `driftEpochSeconds` so the v2 copy stays the unambiguous one.
+import '../../helpers/v6_schema.dart' hide driftEpochSeconds;
 
 /// A [BookRepository] over [db] with a no-op reminder scheduler — used to prove a
 /// migrated **legacy** book is fully trackable via the unchanged write path
@@ -82,17 +95,18 @@ void main() {
         () async {
       final file = seedV1File();
 
-      // Construct the real (current = v3) database on the seeded v1 file and
-      // force-open, which runs beforeOpen (FK pragma) + onUpgrade(1 -> 3). The
+      // Construct the real (current = v5) database on the seeded v1 file and
+      // force-open, which runs beforeOpen (FK pragma) + onUpgrade(1 -> 5). The
       // v1 → v2 surface this test asserts is applied by the from<2 block on the
-      // way to v3; the v2 → v3 additions are covered by the dedicated group
-      // below. (The schema is now v3 — there is no longer a v2-only build.)
+      // way to v5; the v2 → v3, v3 → v4 and v4 → v5 additions are covered by the
+      // dedicated groups below. (The schema is now v5 — there is no v2/v3/v4-only
+      // build.)
       final db = AppDatabase(NativeDatabase(file));
       addTearDown(db.close);
       await db.customSelect('SELECT 1').get();
 
-      // (g) schemaVersion is the current 3 (v1 fully upgraded through v2 to v3).
-      expect(db.schemaVersion, 3);
+      // (g) schemaVersion is the current 5 (v1 fully upgraded through v2/v3/v4).
+      expect(db.schemaVersion, 7);
 
       // (a) the pre-existing book is intact.
       final book = await db.bookDao.getById(1);
@@ -167,7 +181,7 @@ void main() {
       final db = newTestDatabase();
       addTearDown(db.close);
 
-      expect(db.schemaVersion, 3);
+      expect(db.schemaVersion, 7);
       expect(await foreignKeysEnabled(db), isTrue);
       // All tables exist and are empty.
       expect(await db.bookDao.watchActiveBooks().first, isEmpty);
@@ -268,10 +282,12 @@ void main() {
       return file;
     }
 
-    /// Opens [file] as the current (v3) [AppDatabase] with the deterministic
-    /// [fake] id generator wired into the constructor (so the UUID backfill is
-    /// assertable), force-opens to run `onUpgrade(2 -> 3)`, and registers
-    /// teardown.
+    /// Opens [file] as the current ([AppDatabase], now v4) with the
+    /// deterministic [fake] id generator wired into the constructor (so the
+    /// UUID backfill is assertable), force-opens to run `onUpgrade(2 -> 4)` (the
+    /// v2→v3 surface this group asserts is applied by the from<3 block on the
+    /// way to v4; the v3→v4 column is covered by the dedicated group below), and
+    /// registers teardown.
     Future<AppDatabase> openV3(File file, FakeIdGenerator fake) async {
       final db = AppDatabase(NativeDatabase(file), newId: fake.next);
       addTearDown(db.close);
@@ -285,7 +301,7 @@ void main() {
       final file = seedV2File();
       final db = await openV3(file, FakeIdGenerator());
 
-      expect(db.schemaVersion, 3);
+      expect(db.schemaVersion, 7);
 
       final book = await db.bookDao.getById(1);
       expect(book, isNotNull);
@@ -465,7 +481,7 @@ void main() {
       final db = newTestDatabase();
       addTearDown(db.close);
 
-      expect(db.schemaVersion, 3);
+      expect(db.schemaVersion, 7);
       expect(await foreignKeysEnabled(db), isTrue);
       expect(await db.bookDao.watchActiveBooks().first, isEmpty);
       expect(await db.habitDao.watchAllHabits().first, isEmpty);
@@ -489,6 +505,640 @@ void main() {
       final books = await db.bookDao.getAllBooks();
       expect(books.every((b) => b.uuid != null), isTrue);
       expect(books.map((b) => b.uuid).toSet(), hasLength(2));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // v3 → v4 (reader side margins — reader-polish-2 Task B / AC-P6). A frozen v3
+  // fixture (`test/helpers/v3_schema.dart`, mirroring the v2 pattern) is opened
+  // at the current v4 schema; the single additive `reader_settings.reading_
+  // margin TEXT DEFAULT 'none'` column must backfill existing rows and the rest
+  // of the v3 data must survive untouched.
+  // ---------------------------------------------------------------------------
+  group('migration v3 -> v4 (reader margins / AC-P6)', () {
+    late Directory tempDir;
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('read_log_mig_v4_test');
+    });
+
+    tearDown(() async {
+      if (tempDir.existsSync()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    /// Builds a v3 database file with one FB2 book + a global-default
+    /// reader-settings row and a per-book override row (NO `reading_margin`
+    /// column at v3), returning its [File]. The v3 connection is fully closed so
+    /// the v4 `AppDatabase` can re-open the same file.
+    File seedV3File() {
+      final file = File(p.join(tempDir.path, 'v3.sqlite'));
+      buildV3DatabaseFile(
+        file.path,
+        books: const [
+          V3BookSeed(
+            title: 'Dune',
+            uuid: 'uuid-book-1',
+            confirmedOffset: 3000,
+            bookmarkOffset: 4200,
+          ),
+        ],
+        readerSettings: const [
+          // The global-default row (bookId null).
+          V3ReaderSettingsSeed(
+            fontScale: 1.2,
+            fontFamily: 'serif',
+            themeMode: 'night',
+            orientationLock: 'landscape',
+          ),
+          // A per-book override row for book #1.
+          V3ReaderSettingsSeed(
+            bookId: 1,
+            fontFamily: 'sans',
+          ),
+        ],
+      );
+      return file;
+    }
+
+    /// Opens [file] as the current (v4) [AppDatabase] and force-opens to run
+    /// `onUpgrade(3 -> 4)`, registering teardown.
+    Future<AppDatabase> openV4(File file) async {
+      final db = AppDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      await db.customSelect('SELECT 1').get();
+      return db;
+    }
+
+    test('TC-MIG-V3V4-001 v3 fixture upgrades to v4 (schemaVersion bumped)',
+        () async {
+      final db = await openV4(seedV3File());
+      expect(db.schemaVersion, 7);
+      expect(await foreignKeysEnabled(db), isTrue);
+    });
+
+    test(
+        'TC-MIG-V3V4-002 reading_margin column added, defaults "none" on every '
+        'pre-existing reader_settings row (global + per-book)', () async {
+      final db = await openV4(seedV3File());
+
+      // Both pre-existing rows survive and read back `reading_margin == 'none'`
+      // (the column default backfilled them — AC-P4/P6).
+      final global = await db.readerSettingsDao.globalRow();
+      expect(global, isNotNull);
+      expect(global!.readingMargin, 'none');
+      // The other (non-margin) fields are untouched.
+      expect(global.fontScale, 1.2);
+      expect(global.themeMode, 'night');
+      expect(global.orientationLock, 'landscape');
+
+      final perBook = await db.readerSettingsDao.rowForBook(1);
+      expect(perBook, isNotNull);
+      expect(perBook!.readingMargin, 'none');
+      expect(perBook.fontFamily, 'sans');
+    });
+
+    test(
+        'TC-MIG-V3V4-003 existing book row + offsets survive the v3->v4 upgrade',
+        () async {
+      final db = await openV4(seedV3File());
+
+      final book = await db.bookDao.getById(1);
+      expect(book, isNotNull);
+      expect(book!.title, 'Dune');
+      expect(book.uuid, 'uuid-book-1');
+      expect(book.format, 'fb2');
+      expect(book.confirmedOffset, 3000);
+      expect(book.bookmarkOffset, 4200);
+    });
+
+    test(
+        'TC-MIG-V3V4-004 a new reader-settings write round-trips the margin '
+        'after the upgrade', () async {
+      final db = await openV4(seedV3File());
+
+      // Upsert a per-book row carrying an explicit non-default margin.
+      await db.readerSettingsDao.upsertForBook(
+        1,
+        const ReaderSettingsCompanion(
+          fontFamily: Value('serif'),
+          readingMargin: Value('large'),
+        ),
+      );
+      final resolved = await db.readerSettingsDao.effectiveFor(1);
+      expect(resolved.readingMargin, 'large');
+    });
+
+    test(
+        'TC-MIG-V3V4-005 fresh v4 onCreate: reading_margin present + defaults '
+        'none on a new row', () async {
+      final db = newTestDatabase();
+      addTearDown(db.close);
+
+      await db.readerSettingsDao.upsertGlobal(
+        const ReaderSettingsCompanion(fontFamily: Value('sans')),
+      );
+      final global = await db.readerSettingsDao.globalRow();
+      expect(global!.readingMargin, 'none'); // SQL column default.
+      // And effectiveFor falls back to the AC-P4 'none' default with no rows.
+      final db2 = newTestDatabase();
+      addTearDown(db2.close);
+      final bookId = await seedBook(BookDao(db2));
+      final resolved = await db2.readerSettingsDao.effectiveFor(bookId);
+      expect(resolved.readingMargin, 'none');
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // v4 → v5 (configurable reading controls — Epic A / A0b / TC-A-MIG-001/002). A
+  // frozen v4 fixture (`test/helpers/v4_schema.dart`, mirroring the v3 pattern)
+  // is opened at the current v5 schema; the single additive `reader_controls`
+  // table must be created EMPTY (the store materialises the default row lazily,
+  // NOT the migration — no double-insert) and the rest of the v4 data must
+  // survive untouched.
+  // ---------------------------------------------------------------------------
+  group('migration v4 -> v5 (reading controls / AC-NF)', () {
+    late Directory tempDir;
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('read_log_mig_v5_test');
+    });
+
+    tearDown(() async {
+      if (tempDir.existsSync()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    /// Builds a v4 database file with one FB2 book + a reading entry + a habit +
+    /// a global-default and a per-book reader-settings row (NO `reader_controls`
+    /// table at v4), returning its [File]. The v4 connection is fully closed so
+    /// the v5 `AppDatabase` can re-open the same file.
+    File seedV4File() {
+      final file = File(p.join(tempDir.path, 'v4.sqlite'));
+      buildV4DatabaseFile(
+        file.path,
+        books: const [
+          V4BookSeed(
+            title: 'Dune',
+            uuid: 'uuid-book-1',
+            confirmedOffset: 3000,
+            bookmarkOffset: 4200,
+          ),
+        ],
+        entries: const [
+          V4EntrySeed(
+            bookId: 1,
+            isoDate: '2026-06-14',
+            endPage: 40,
+            pagesRead: 40,
+          ),
+        ],
+        habits: const [V4HabitSeed(name: 'Read 50 pages a day')],
+        readerSettings: const [
+          V4ReaderSettingsSeed(
+            fontScale: 1.2,
+            fontFamily: 'serif',
+            themeMode: 'night',
+            orientationLock: 'landscape',
+            readingMargin: 'small',
+          ),
+          V4ReaderSettingsSeed(bookId: 1, fontFamily: 'sans'),
+        ],
+      );
+      return file;
+    }
+
+    /// Opens [file] as the current (v5) [AppDatabase] and force-opens to run
+    /// `onUpgrade(4 -> 5)`, registering teardown.
+    Future<AppDatabase> openV5(File file) async {
+      final db = AppDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      await db.customSelect('SELECT 1').get();
+      return db;
+    }
+
+    Future<int> controlsRowCount(AppDatabase db) async {
+      final row = await db
+          .customSelect('SELECT COUNT(*) AS c FROM reader_controls')
+          .getSingle();
+      return row.read<int>('c');
+    }
+
+    test(
+        'TC-A-MIG-001 v4->v5 creates the reader_controls table; prior data '
+        'preserved', () async {
+      final db = await openV5(seedV4File());
+
+      expect(db.schemaVersion, 7);
+      expect(await foreignKeysEnabled(db), isTrue);
+
+      // The reader_controls table now exists and is queryable (no throw).
+      expect(await controlsRowCount(db), 0);
+
+      // The seeded book / entry / habit / reader_settings rows are all intact.
+      final book = await db.bookDao.getById(1);
+      expect(book, isNotNull);
+      expect(book!.title, 'Dune');
+      expect(book.uuid, 'uuid-book-1');
+      expect(book.confirmedOffset, 3000);
+      expect(book.bookmarkOffset, 4200);
+
+      final entries = await db.readingEntryDao
+          .watchEntriesInRange('2000-01-01', '2999-12-31')
+          .first;
+      expect(entries, hasLength(1));
+      expect(entries.single.endPage, 40);
+      expect(entries.single.pagesRead, 40);
+
+      final habits = await db.habitDao.getAllHabits();
+      expect(habits, hasLength(1));
+      expect(habits.single.name, 'Read 50 pages a day');
+
+      final global = await db.readerSettingsDao.globalRow();
+      expect(global, isNotNull);
+      expect(global!.themeMode, 'night');
+      expect(global.readingMargin, 'small');
+      final perBook = await db.readerSettingsDao.rowForBook(1);
+      expect(perBook, isNotNull);
+      expect(perBook!.fontFamily, 'sans');
+    });
+
+    test('TC-A-MIG-002 the migration does NOT insert a controls row (lazy)',
+        () async {
+      // Immediately post-migration (before any store access) the table is EMPTY:
+      // the default row is materialised only on first store read — guards
+      // against the migration + store both inserting (a duplicate-row bug).
+      final db = await openV5(seedV4File());
+      expect(await controlsRowCount(db), 0);
+    });
+
+    test('fresh v5 onCreate: reader_controls present + empty', () async {
+      final db = newTestDatabase();
+      addTearDown(db.close);
+      expect(db.schemaVersion, 7);
+      expect(await foreignKeysEnabled(db), isTrue);
+      expect(await controlsRowCount(db), 0);
+      // The DAO reads back null on the empty table.
+      expect(await db.readerControlsDao.getRow(), isNull);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // v5 → v6 (user bookmarks + highlights — Epic C / S1 / TC-C-MIG-001/002/003).
+  // A frozen v5 fixture (`test/helpers/v5_schema.dart`, mirroring the v4 pattern)
+  // is opened at the current v6 schema; the two additive `bookmarks`/`highlights`
+  // tables must be created EMPTY (no fabricated rows) and the rest of the v5
+  // data — including the resume/progress offsets on Books — must survive
+  // untouched (AC-C7).
+  // ---------------------------------------------------------------------------
+  group('migration v5 -> v6 (bookmarks + highlights / AC-NF / AC-C7)', () {
+    late Directory tempDir;
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('read_log_mig_v6_test');
+    });
+
+    tearDown(() async {
+      if (tempDir.existsSync()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    /// Builds a v5 database file with one FB2 book (NON-ZERO bookmark/confirmed
+    /// offsets so AC-C7 is exercised) + a reading entry + a habit + a global and
+    /// a per-book reader-settings row + the single reader_controls row (NO
+    /// bookmarks/highlights tables at v5), returning its [File]. The v5
+    /// connection is fully closed so the v6 `AppDatabase` can re-open the file.
+    File seedV5File() {
+      final file = File(p.join(tempDir.path, 'v5.sqlite'));
+      buildV5DatabaseFile(
+        file.path,
+        books: const [
+          V5BookSeed(
+            title: 'Dune',
+            uuid: 'uuid-book-1',
+            confirmedOffset: 3000,
+            bookmarkOffset: 4200,
+          ),
+        ],
+        entries: const [
+          V5EntrySeed(
+            bookId: 1,
+            isoDate: '2026-06-14',
+            endPage: 40,
+            pagesRead: 40,
+          ),
+        ],
+        habits: const [V5HabitSeed(name: 'Read 50 pages a day')],
+        readerSettings: const [
+          V5ReaderSettingsSeed(
+            fontScale: 1.2,
+            fontFamily: 'serif',
+            themeMode: 'night',
+            orientationLock: 'landscape',
+            readingMargin: 'small',
+          ),
+          V5ReaderSettingsSeed(bookId: 1, fontFamily: 'sans'),
+        ],
+        controls: const [V5ControlsSeed(brightness: 0.7)],
+      );
+      return file;
+    }
+
+    /// Opens [file] as the current (v6) [AppDatabase] and force-opens to run
+    /// `onUpgrade(5 -> 6)`, registering teardown.
+    Future<AppDatabase> openV6(File file) async {
+      final db = AppDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      await db.customSelect('SELECT 1').get();
+      return db;
+    }
+
+    Future<int> tableRowCount(AppDatabase db, String table) async {
+      final row =
+          await db.customSelect('SELECT COUNT(*) AS c FROM $table').getSingle();
+      return row.read<int>('c');
+    }
+
+    test(
+        'TC-C-MIG-001 v5->v6 creates bookmarks + highlights; prior data '
+        'preserved', () async {
+      final db = await openV6(seedV5File());
+
+      expect(db.schemaVersion, 7);
+      expect(await foreignKeysEnabled(db), isTrue);
+
+      // The new tables exist and are queryable (no throw) and empty.
+      expect(await tableRowCount(db, 'bookmarks'), 0);
+      expect(await tableRowCount(db, 'highlights'), 0);
+      // They are usable via the DAO immediately post-migration.
+      expect(await db.bookmarksDao.watchBookmarksForBook(1).first, isEmpty);
+      expect(await db.bookmarksDao.watchHighlightsForBook(1).first, isEmpty);
+
+      // The seeded book / entry / habit / reader_settings / reader_controls rows
+      // are ALL intact.
+      final book = await db.bookDao.getById(1);
+      expect(book, isNotNull);
+      expect(book!.title, 'Dune');
+      expect(book.uuid, 'uuid-book-1');
+
+      final entries = await db.readingEntryDao
+          .watchEntriesInRange('2000-01-01', '2999-12-31')
+          .first;
+      expect(entries, hasLength(1));
+      expect(entries.single.endPage, 40);
+      expect(entries.single.pagesRead, 40);
+
+      final habits = await db.habitDao.getAllHabits();
+      expect(habits, hasLength(1));
+      expect(habits.single.name, 'Read 50 pages a day');
+
+      final global = await db.readerSettingsDao.globalRow();
+      expect(global, isNotNull);
+      expect(global!.themeMode, 'night');
+      expect(global.readingMargin, 'small');
+      final perBook = await db.readerSettingsDao.rowForBook(1);
+      expect(perBook, isNotNull);
+      expect(perBook!.fontFamily, 'sans');
+
+      // The reader_controls row survives (brightness preserved).
+      final controls = await db.readerControlsDao.getRow();
+      expect(controls, isNotNull);
+      expect(controls!.brightness, closeTo(0.7, 1e-9));
+    });
+
+    test(
+        'TC-C-MIG-002 the migration inserts NO bookmark/highlight rows (empty)',
+        () async {
+      // Immediately post-migration both new tables are EMPTY — the migration
+      // only CREATEs them; rows appear only when the user creates them.
+      final db = await openV6(seedV5File());
+      expect(await tableRowCount(db, 'bookmarks'), 0);
+      expect(await tableRowCount(db, 'highlights'), 0);
+    });
+
+    test(
+        'TC-C-MIG-003 Books.bookmarkOffset/confirmedOffset survive the v6 step '
+        'unchanged (AC-C7)', () async {
+      final db = await openV6(seedV5File());
+      final book = await db.bookDao.getById(1);
+      // The single resume/progress offsets are byte-for-byte unchanged — the
+      // multi-bookmark feature is a SEPARATE table and the v6 migration never
+      // writes them.
+      expect(book!.bookmarkOffset, 4200);
+      expect(book.confirmedOffset, 3000);
+    });
+
+    test(
+        'TC-C-MIG-003b cascade-FK active: deleting the book empties its new '
+        'tables', () async {
+      final db = await openV6(seedV5File());
+      // Seed a bookmark + highlight on the migrated book, then delete the book.
+      await db.bookmarksDao.insertBookmark(
+        BookmarksCompanion.insert(
+          bookId: 1,
+          charOffset: 1000,
+          title: 'Page 1',
+          createdAt: DateTime(2026, 6, 12),
+        ),
+      );
+      await db.bookmarksDao.insertHighlight(
+        HighlightsCompanion.insert(
+          bookId: 1,
+          startOffset: 10,
+          endOffset: 20,
+          colorId: 0,
+          snippet: 'x',
+          createdAt: DateTime(2026, 6, 12),
+        ),
+      );
+      await (db.delete(db.books)..where((b) => b.id.equals(1))).go();
+      expect(await tableRowCount(db, 'bookmarks'), 0);
+      expect(await tableRowCount(db, 'highlights'), 0);
+    });
+
+    test('fresh v6 onCreate: bookmarks + highlights present + empty', () async {
+      final db = newTestDatabase();
+      addTearDown(db.close);
+      expect(db.schemaVersion, 7);
+      expect(await foreignKeysEnabled(db), isTrue);
+      expect(await tableRowCount(db, 'bookmarks'), 0);
+      expect(await tableRowCount(db, 'highlights'), 0);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // v6 → v7 (reader body font weight + line spacing — reader-display-2). A frozen
+  // v6 fixture (`test/helpers/v6_schema.dart`, mirroring the v5 pattern) is opened
+  // at the current v7 schema; the two additive nullable `reader_settings.
+  // font_weight` / `line_spacing` TEXT columns must be added (backfilled NULL on
+  // every pre-existing row) and the rest of the v6 data must survive untouched.
+  // ---------------------------------------------------------------------------
+  group('migration v6 -> v7 (reader font weight + line spacing)', () {
+    late Directory tempDir;
+
+    setUp(() async {
+      tempDir = await Directory.systemTemp.createTemp('read_log_mig_v7_test');
+    });
+
+    tearDown(() async {
+      if (tempDir.existsSync()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    /// Builds a v6 database file with one FB2 book + a reading entry + a habit +
+    /// a global-default and a per-book reader-settings row (NO `font_weight`/
+    /// `line_spacing` columns at v6), returning its [File]. The v6 connection is
+    /// fully closed so the v7 `AppDatabase` can re-open the same file.
+    File seedV6File() {
+      final file = File(p.join(tempDir.path, 'v6.sqlite'));
+      buildV6DatabaseFile(
+        file.path,
+        books: const [
+          V6BookSeed(
+            title: 'Dune',
+            uuid: 'uuid-book-1',
+            confirmedOffset: 3000,
+            bookmarkOffset: 4200,
+          ),
+        ],
+        entries: const [
+          V6EntrySeed(
+            bookId: 1,
+            isoDate: '2026-06-14',
+            endPage: 40,
+            pagesRead: 40,
+          ),
+        ],
+        habits: const [V6HabitSeed(name: 'Read 50 pages a day')],
+        readerSettings: const [
+          V6ReaderSettingsSeed(
+            fontScale: 1.2,
+            fontFamily: 'serif',
+            themeMode: 'night',
+            orientationLock: 'landscape',
+            readingMargin: 'small',
+          ),
+          V6ReaderSettingsSeed(bookId: 1, fontFamily: 'sans'),
+        ],
+      );
+      return file;
+    }
+
+    /// Opens [file] as the current (v7) [AppDatabase] and force-opens to run
+    /// `onUpgrade(6 -> 7)`, registering teardown.
+    Future<AppDatabase> openV7(File file) async {
+      final db = AppDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      await db.customSelect('SELECT 1').get();
+      return db;
+    }
+
+    Future<bool> columnExists(AppDatabase db, String column) async {
+      final rows =
+          await db.customSelect('PRAGMA table_info("reader_settings")').get();
+      return rows.any((r) => r.read<String>('name') == column);
+    }
+
+    test(
+        'TC-MIG-V6V7-001 v6 fixture upgrades to v7 (schemaVersion bumped); '
+        'font_weight + line_spacing columns added', () async {
+      final db = await openV7(seedV6File());
+      expect(db.schemaVersion, 7);
+      expect(await foreignKeysEnabled(db), isTrue);
+      // The two new columns now exist on the reader_settings table.
+      expect(await columnExists(db, 'font_weight'), isTrue);
+      expect(await columnExists(db, 'line_spacing'), isTrue);
+    });
+
+    test(
+        'TC-MIG-V6V7-002 pre-existing reader_settings rows survive; the new '
+        'columns backfill NULL → resolve to the defaults', () async {
+      final db = await openV7(seedV6File());
+
+      // Both pre-existing rows survive; the non-new fields are untouched.
+      final global = await db.readerSettingsDao.globalRow();
+      expect(global, isNotNull);
+      expect(global!.fontScale, 1.2);
+      expect(global.themeMode, 'night');
+      expect(global.readingMargin, 'small');
+      // The new columns backfilled NULL (inherit) on every pre-existing row.
+      expect(global.fontWeight, isNull);
+      expect(global.lineSpacing, isNull);
+
+      final perBook = await db.readerSettingsDao.rowForBook(1);
+      expect(perBook, isNotNull);
+      expect(perBook!.fontFamily, 'sans');
+      expect(perBook.fontWeight, isNull);
+      expect(perBook.lineSpacing, isNull);
+
+      // The field-level merge resolves NULL → the hardcoded defaults.
+      final resolved = await db.readerSettingsDao.effectiveFor(1);
+      // Resolves to the hardcoded defaults: regular weight, normal spacing.
+      expect(resolved.fontWeight, ReaderSettingsDefaults.fontWeight);
+      expect(resolved.lineSpacing, ReaderSettingsDefaults.lineSpacing);
+    });
+
+    test(
+        'TC-MIG-V6V7-003 existing book / entry / habit survive the v6->v7 upgrade',
+        () async {
+      final db = await openV7(seedV6File());
+
+      final book = await db.bookDao.getById(1);
+      expect(book, isNotNull);
+      expect(book!.title, 'Dune');
+      expect(book.uuid, 'uuid-book-1');
+      expect(book.confirmedOffset, 3000);
+      expect(book.bookmarkOffset, 4200);
+
+      final entries = await db.readingEntryDao
+          .watchEntriesInRange('2000-01-01', '2999-12-31')
+          .first;
+      expect(entries, hasLength(1));
+      expect(entries.single.pagesRead, 40);
+
+      final habits = await db.habitDao.getAllHabits();
+      expect(habits, hasLength(1));
+      expect(habits.single.name, 'Read 50 pages a day');
+    });
+
+    test(
+        'TC-MIG-V6V7-004 a new reader-settings write round-trips the weight + '
+        'spacing after the upgrade', () async {
+      final db = await openV7(seedV6File());
+
+      // Upsert a per-book row carrying explicit non-default weight + spacing.
+      await db.readerSettingsDao.upsertForBook(
+        1,
+        const ReaderSettingsCompanion(
+          fontFamily: Value('serif'),
+          fontWeight: Value('semibold'),
+          lineSpacing: Value('loose'),
+        ),
+      );
+      final resolved = await db.readerSettingsDao.effectiveFor(1);
+      expect(resolved.fontWeight, 'semibold');
+      expect(resolved.lineSpacing, 'loose');
+    });
+
+    test(
+        'TC-MIG-V6V7-005 fresh v7 onCreate: font_weight + line_spacing present + '
+        'default-resolve on a new DB', () async {
+      final db = newTestDatabase();
+      addTearDown(db.close);
+
+      expect(db.schemaVersion, 7);
+      expect(await columnExists(db, 'font_weight'), isTrue);
+      expect(await columnExists(db, 'line_spacing'), isTrue);
+
+      // With no rows, effectiveFor falls back to the hardcoded defaults.
+      final bookId = await seedBook(BookDao(db));
+      final resolved = await db.readerSettingsDao.effectiveFor(bookId);
+      expect(resolved.fontWeight, ReaderSettingsDefaults.fontWeight);
+      expect(resolved.lineSpacing, ReaderSettingsDefaults.lineSpacing);
     });
   });
 

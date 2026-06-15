@@ -22,6 +22,23 @@ class ReaderSettingsDefaults {
 
   /// Default orientation lock token.
   static const String orientationLock = 'none';
+
+  /// Default reading-margin token (reader-polish-2 AC-P4 — no side gutter). Note
+  /// `readingMargin` is the one **NON-NULL** reader-settings column (it carries a
+  /// SQL default), so a stored row always supplies a value; this hardcoded
+  /// fallback only ever applies when BOTH the per-book and global rows are
+  /// absent (the merge's bottom rung — kept for symmetry with the other fields).
+  static const String readingMargin = 'none';
+
+  /// Default font-weight token (reader-display-2). `fontWeight` is NULLABLE
+  /// (inherit semantics), so this fallback fires whenever the per-book AND global
+  /// rows both leave it `null` — the codec maps `'regular'` back to the default
+  /// [ReadingFontWeight.regular].
+  static const String fontWeight = 'regular';
+
+  /// Default line-spacing token (reader-display-2). `lineSpacing` is NULLABLE
+  /// (inherit semantics); `'normal'` is the codec default [ReadingLineSpacing.normal].
+  static const String lineSpacing = 'normal';
 }
 
 /// The fully-resolved reader settings for a book — every field non-null. Built
@@ -34,6 +51,9 @@ class ResolvedReaderSettings {
     required this.fontFamily,
     required this.themeMode,
     required this.orientationLock,
+    this.readingMargin = ReaderSettingsDefaults.readingMargin,
+    this.fontWeight = ReaderSettingsDefaults.fontWeight,
+    this.lineSpacing = ReaderSettingsDefaults.lineSpacing,
   });
 
   final double fontScale;
@@ -41,22 +61,48 @@ class ResolvedReaderSettings {
   final String themeMode;
   final String orientationLock;
 
+  /// The resolved reading-margin token (reader-polish-2 v4). Defaulted so the
+  /// many existing call sites that build a [ResolvedReaderSettings] without a
+  /// margin (e.g. codec round-trip tests) keep compiling and get the AC-P4
+  /// `'none'` default.
+  final String readingMargin;
+
+  /// The resolved font-weight token (reader-display-2 v7). Defaulted so existing
+  /// call sites that omit it keep compiling and get the `'regular'` default.
+  final String fontWeight;
+
+  /// The resolved line-spacing token (reader-display-2 v7). Defaulted so existing
+  /// call sites that omit it keep compiling and get the `'normal'` default.
+  final String lineSpacing;
+
   @override
   bool operator ==(Object other) =>
       other is ResolvedReaderSettings &&
       other.fontScale == fontScale &&
       other.fontFamily == fontFamily &&
       other.themeMode == themeMode &&
-      other.orientationLock == orientationLock;
+      other.orientationLock == orientationLock &&
+      other.readingMargin == readingMargin &&
+      other.fontWeight == fontWeight &&
+      other.lineSpacing == lineSpacing;
 
   @override
-  int get hashCode =>
-      Object.hash(fontScale, fontFamily, themeMode, orientationLock);
+  int get hashCode => Object.hash(
+        fontScale,
+        fontFamily,
+        themeMode,
+        orientationLock,
+        readingMargin,
+        fontWeight,
+        lineSpacing,
+      );
 
   @override
   String toString() =>
       'ResolvedReaderSettings(fontScale: $fontScale, fontFamily: $fontFamily, '
-      'themeMode: $themeMode, orientationLock: $orientationLock)';
+      'themeMode: $themeMode, orientationLock: $orientationLock, '
+      'readingMargin: $readingMargin, fontWeight: $fontWeight, '
+      'lineSpacing: $lineSpacing)';
 }
 
 /// The **locked field-level merge rule** (C5 / TC-R1-RS-003), kept pure and in
@@ -91,6 +137,23 @@ abstract final class ReaderSettingsResolver {
         orientationLock: perBook?.orientationLock ??
             global?.orientationLock ??
             ReaderSettingsDefaults.orientationLock,
+        // `readingMargin` is NOT NULL on the row (carries a SQL default), so a
+        // present row always supplies a token: a per-book row wins, else the
+        // global row, else the hardcoded default (the bottom rung fires only
+        // when BOTH rows are absent).
+        readingMargin: perBook?.readingMargin ??
+            global?.readingMargin ??
+            ReaderSettingsDefaults.readingMargin,
+        // `fontWeight` / `lineSpacing` are NULLABLE (inherit semantics): a
+        // per-book non-null token wins, else the global non-null token, else the
+        // hardcoded default — exactly the field-level merge the other nullable
+        // fields use (reader-display-2 v7).
+        fontWeight: perBook?.fontWeight ??
+            global?.fontWeight ??
+            ReaderSettingsDefaults.fontWeight,
+        lineSpacing: perBook?.lineSpacing ??
+            global?.lineSpacing ??
+            ReaderSettingsDefaults.lineSpacing,
       );
 }
 
