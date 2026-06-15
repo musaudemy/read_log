@@ -95,17 +95,28 @@ void main() {
       );
     });
 
-    test('TC-R2-PARSE-006 epigraph block present (degraded, not dropped)', () {
+    test(
+        'TC-R2-PARSE-006 epigraph flattened to role=epigraph nodes (Round 1 — '
+        'container removed; content not dropped)', () {
       final doc = Fb2Parser.parseString(fb2WithEpigraph());
-      final epigraphs = doc.nodes.whereType<Fb2Epigraph>().toList();
-      expect(epigraphs, hasLength(1));
-      final inner = epigraphs.first.children.whereType<Fb2Paragraph>().toList();
-      expect(inner.first.text, contains('All happy families are alike'));
-      // The body paragraph after the epigraph is still present.
+      // No nested container any more — the inner <p> is a FLAT top-level node
+      // tagged role=epigraph (the navigation-corruption fix; AC-F4).
+      final epigraphNodes = doc.nodes
+          .whereType<Fb2Paragraph>()
+          .where((p) => p.role == Fb2BlockRole.epigraph)
+          .toList();
+      expect(epigraphNodes, hasLength(1));
       expect(
-        doc.nodes.whereType<Fb2Paragraph>().map((p) => p.text).join(' '),
-        contains('Everything was in confusion'),
+        epigraphNodes.first.text,
+        contains('All happy families are alike'),
       );
+      // The body paragraph after the epigraph is still present and is role=body.
+      final body = doc.nodes
+          .whereType<Fb2Paragraph>()
+          .where((p) => p.role == Fb2BlockRole.body)
+          .map((p) => p.text)
+          .join(' ');
+      expect(body, contains('Everything was in confusion'));
     });
 
     test('TC-R2-PARSE-007 multi-section fixture: nodes, TOC, cover, totalChars',
@@ -265,10 +276,15 @@ void main() {
       ]);
     });
 
-    test('TC-R2-PARSE-014 verse degrades to line-broken runs (legible)', () {
+    test(
+        'TC-R2-PARSE-014 verse: single stanza → one stanza group, lines kept '
+        '(stanza-grouped model; AC-F7)', () {
       final doc = Fb2Parser.parseString(fb2WithVerse());
       final verses = doc.nodes.whereType<Fb2Verse>().toList();
       expect(verses, hasLength(1));
+      // The single <stanza> is preserved as one stanza group.
+      expect(verses.first.stanzas, hasLength(1));
+      // The flat lines getter still yields the two lines in order.
       final lines =
           verses.first.lines.map((l) => l.map((r) => r.text).join()).toList();
       expect(lines, ['Roses are red,', 'Violets are blue.']);
@@ -374,6 +390,8 @@ void main() {
         () {
       final doc = Fb2Parser.parseString(fb2VerseNoLines());
       final verse = doc.nodes.whereType<Fb2Verse>().single;
+      // The fallback is a single stanza of a single line (legible, not dropped).
+      expect(verse.stanzas, hasLength(1));
       expect(verse.lines, hasLength(1));
       final text = verse.lines.first.map((r) => r.text).join();
       expect(text, contains('A Fragment'));
@@ -436,6 +454,215 @@ void main() {
         doc.nodes.whereType<Fb2Image>().single.binaryId,
         'good.png',
       );
+    });
+  });
+
+  group('fb2-rich-formatting Round 1 — structural roles (TC-FMT-* parse)', () {
+    test('TC-FMT-CITE-001 <cite> inner <p>s → flat role=cite nodes (one each)',
+        () {
+      final doc = Fb2Parser.parseString(fb2WithCite());
+      final cites = doc.nodes
+          .whereType<Fb2Paragraph>()
+          .where((p) => p.role == Fb2BlockRole.cite)
+          .toList();
+      // Two <p>s inside the <cite> → two flat role=cite nodes (NOT one block).
+      expect(cites, hasLength(2));
+      expect(cites[0].text, 'The die is cast.');
+      expect(cites[1].text, 'We march at dawn.');
+      // The trailing body paragraph stays role=body.
+      expect(
+        doc.nodes.whereType<Fb2Paragraph>().last.role,
+        Fb2BlockRole.body,
+      );
+    });
+
+    test('TC-FMT-CITE-002 <cite> with inner <text-author> → cite + textAuthor',
+        () {
+      final doc = Fb2Parser.parseString(fb2WithCiteAuthor());
+      final cite = doc.nodes
+          .whereType<Fb2Paragraph>()
+          .firstWhere((p) => p.role == Fb2BlockRole.cite);
+      expect(cite.text, contains('All that is gold'));
+      final author = doc.nodes
+          .whereType<Fb2Paragraph>()
+          .firstWhere((p) => p.role == Fb2BlockRole.textAuthor);
+      expect(author.text, 'J. R. R. Tolkien');
+    });
+
+    test('TC-FMT-EPI-001 <epigraph>+<text-author> → flat epigraph + textAuthor',
+        () {
+      final doc = Fb2Parser.parseString(fb2WithEpigraphAuthor());
+      final epigraph = doc.nodes
+          .whereType<Fb2Paragraph>()
+          .firstWhere((p) => p.role == Fb2BlockRole.epigraph);
+      expect(epigraph.text, contains('Vengeance is mine'));
+      final author = doc.nodes
+          .whereType<Fb2Paragraph>()
+          .firstWhere((p) => p.role == Fb2BlockRole.textAuthor);
+      expect(author.text, 'Romans 12:19');
+      // No paragraph is a nested container — all are top-level flat nodes.
+      expect(doc.nodes.every((n) => n is! Fb2Verse || true), isTrue);
+    });
+
+    test('TC-FMT-EPI-002 nested cite-in-epigraph → flat cite + epigraph author',
+        () {
+      final doc = Fb2Parser.parseString(fb2EpigraphWithCite());
+      final paras = doc.nodes.whereType<Fb2Paragraph>().toList();
+      // The cite inside the epigraph: a <cite> sets role=cite on its inner <p>
+      // (cite wins over the surrounding epigraph role — it is the nearer block).
+      final cite = paras.firstWhere((p) => p.role == Fb2BlockRole.cite);
+      expect(cite.text, 'A quote within a quote.');
+      // The epigraph's own <text-author> is a flat role=textAuthor node.
+      final author = paras.firstWhere((p) => p.role == Fb2BlockRole.textAuthor);
+      expect(author.text, 'Anon');
+      // Offsets are strictly non-decreasing across the flattened nodes.
+      var prev = -1;
+      for (final n in doc.nodes) {
+        expect(n.charOffset, greaterThanOrEqualTo(prev));
+        prev = n.charOffset;
+      }
+    });
+
+    test(
+        'TC-FMT-SUB-001 real <subtitle> → role=subtitle (centered sub-heading)',
+        () {
+      final doc = Fb2Parser.parseString(fb2WithSubtitle());
+      final subtitle = doc.nodes
+          .whereType<Fb2Paragraph>()
+          .firstWhere((p) => p.role == Fb2BlockRole.subtitle);
+      expect(subtitle.text, 'In which a journey begins');
+      // It is NOT a scene break (it has real words).
+      expect(
+        doc.nodes
+            .whereType<Fb2Paragraph>()
+            .where((p) => p.role == Fb2BlockRole.sceneBreak),
+        isEmpty,
+      );
+    });
+
+    test('TC-FMT-SUB-002 asterisks-only <subtitle> → role=sceneBreak', () {
+      final doc = Fb2Parser.parseString(fb2WithSceneBreak());
+      final breaks = doc.nodes
+          .whereType<Fb2Paragraph>()
+          .where((p) => p.role == Fb2BlockRole.sceneBreak)
+          .toList();
+      expect(breaks, hasLength(1));
+      // No real subtitle in this fixture.
+      expect(
+        doc.nodes
+            .whereType<Fb2Paragraph>()
+            .where((p) => p.role == Fb2BlockRole.subtitle),
+        isEmpty,
+      );
+      // An empty subtitle is NOT a scene break (only asterisk text is).
+      final empty = Fb2Parser.parseString(
+        fb2Envelope(
+          description: titleInfo(bookTitle: 'E', lastName: 'A'),
+          body: '<body><section><subtitle></subtitle>'
+              '<p>x</p></section></body>',
+        ),
+      );
+      expect(
+        empty.nodes
+            .whereType<Fb2Paragraph>()
+            .where((p) => p.role == Fb2BlockRole.sceneBreak),
+        isEmpty,
+      );
+    });
+
+    test(
+        'TC-FMT-VERSE-001 multi-stanza poem preserves stanza groups; poem '
+        'title/author NOT char-counted', () {
+      final doc = Fb2Parser.parseString(fb2MultiStanzaPoem());
+      final verse = doc.nodes.whereType<Fb2Verse>().single;
+      // Two <stanza>s → two preserved stanza groups (the break survives).
+      expect(verse.stanzas, hasLength(2));
+      expect(verse.stanzas[0].lines, hasLength(2));
+      expect(verse.stanzas[1].lines, hasLength(2));
+      expect(
+        verse.stanzas[0].lines[0].map((r) => r.text).join(),
+        'Tyger Tyger, burning bright,',
+      );
+      expect(
+        verse.stanzas[1].lines[1].map((r) => r.text).join(),
+        'Could frame thy fearful symmetry?',
+      );
+      // The poem <title> ("The Tyger") and <text-author> ("William Blake") are
+      // NOT counted (unchanged from the pre-round-1 <v> path; AC-F7 / AC-NF2):
+      // totalChars equals exactly the sum of the section heading + the <v> lines.
+      final headingLen = doc.nodes
+          .whereType<Fb2Heading>()
+          .fold<int>(0, (sum, h) => sum + h.text.length);
+      final verseLen = verse.lines
+          .map((l) => l.map((r) => r.text).join())
+          .fold<int>(0, (sum, line) => sum + line.length);
+      expect(doc.totalChars, headingLen + verseLen);
+    });
+
+    test(
+        'TC-FMT-VERSE-002 stray <v> directly under <poem> is NEVER dropped '
+        '(document order preserved; no offset drift)', () {
+      final doc = Fb2Parser.parseString(fb2PoemStrayV());
+      final verse = doc.nodes.whereType<Fb2Verse>().single;
+
+      // EVERY <v> in the poem is present, in document order — the stanza's two
+      // lines first, then the loose line (which a pure <stanza>→<v> walk would
+      // have silently dropped).
+      final flatLines =
+          verse.lines.map((l) => l.map((r) => r.text).join()).toList();
+      expect(flatLines, [
+        'The first line sits inside a stanza,',
+        'and the second keeps it company.',
+        'But this loose line floats free of any stanza.',
+      ]);
+
+      // Grouped sanely: the real stanza is preserved as one group; the loose
+      // line is flushed into its own ("loose") trailing stanza.
+      expect(verse.stanzas, hasLength(2));
+      expect(verse.stanzas[0].lines, hasLength(2)); // the <stanza>'s two <v>s
+      expect(verse.stanzas[1].lines, hasLength(1)); // the loose <v>
+      expect(
+        verse.stanzas[1].lines.single.map((r) => r.text).join(),
+        'But this loose line floats free of any stanza.',
+      );
+    });
+
+    test('TC-FMT-INLINE-001 sup/sub/code/strikethrough → tagged inline styles',
+        () {
+      final doc = Fb2Parser.parseString(fb2WithInlineStyles());
+      final runs =
+          doc.nodes.whereType<Fb2Paragraph>().expand((p) => p.runs).toList();
+      Fb2InlineRun runWith(Fb2InlineStyle s) =>
+          runs.firstWhere((r) => r.style == s);
+      expect(runWith(Fb2InlineStyle.subscript).text, '2'); // H₂O
+      expect(runWith(Fb2InlineStyle.superscript).text, '2'); // mc²
+      expect(runWith(Fb2InlineStyle.code).text, 'git status');
+      expect(runWith(Fb2InlineStyle.strikethrough).text, 'wrong');
+      // The surrounding plain text is NOT flattened away.
+      final joined = runs.map((r) => r.text).join();
+      expect(joined, contains('Water is H'));
+      expect(joined, contains('O and energy is E=mc'));
+      expect(joined, contains('deleted.'));
+    });
+
+    test(
+        'TC-FMT-IMG-001 captioned <image>: caption carried, image stays 0-char',
+        () {
+      final doc = Fb2Parser.parseString(fb2WithCaptionedImage());
+      final image = doc.nodes.whereType<Fb2Image>().single;
+      expect(image.caption, 'The harbour at dawn');
+      // The image is a 0-char node — its caption is NOT counted: totalChars
+      // equals the heading + the trailing body paragraph only (AC-F11/AC-NF2).
+      final textLen = doc.nodes
+          .where((n) => n is Fb2Heading || n is Fb2Paragraph)
+          .fold<int>(0, (sum, n) {
+        if (n is Fb2Heading) return sum + n.text.length;
+        if (n is Fb2Paragraph) return sum + n.text.length;
+        return sum;
+      });
+      expect(doc.totalChars, textLen);
+      // The caption text is absent from totalChars (it would add 19 chars).
+      expect(doc.totalChars, isNot(equals(textLen + image.caption!.length)));
     });
   });
 

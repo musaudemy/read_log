@@ -181,21 +181,90 @@ sealed class Fb2Node extends Equatable {
 
   /// Character offset of this node's first character within the book.
   final int charOffset;
+
+  /// The number of characters this node contributes to the book's char stream —
+  /// **exactly** the amount `Fb2Parser` advanced the running count by while
+  /// emitting it, so `[charOffset, charOffset + textLength)` is this node's char
+  /// span and the spans of adjacent nodes tile `[0, totalChars)` with no gap or
+  /// overlap (Epic C / S3 — the precondition for highlight overlap math).
+  ///
+  /// Per node:
+  ///  * paragraph / heading — the concatenated run-text length (`text.length`);
+  ///  * image — `0` (the bytes + caption are decorative chrome, not char-counted);
+  ///  * verse — every run's text length across every stanza/line;
+  ///  * table — every cell's collapsed-text length;
+  ///  * footnote — `0` (the visible marker is counted on the paragraph that holds
+  ///    it; the footnote node itself advances the count by nothing).
+  int get textLength;
 }
 
-/// A body paragraph: an ordered list of inline [Fb2InlineRun]s (so emphasis /
-/// strong survive as styled spans rather than being flattened to plain text).
+/// The structural **role** a flat paragraph-like node plays in the book
+/// (fb2-rich-formatting Round 1). It is a **plain enum** — NO Flutter type — so
+/// the node stays isolate-transferable + framework-free (TC-R2-PARSE-016). The
+/// renderer keys every visual treatment (indent / italic / alignment / centring)
+/// off this role; the parser carries it as a flat tag on one node per source
+/// `<p>`/line.
+///
+/// **Why a flat role and not a nested container** (the load-bearing decision):
+/// the page-break detector, bookmark restore (`nodeIndexForOffset`) and position
+/// reporting (`topVisibleIndex`) all operate over the **top-level `nodes` list`.
+/// Folding a multi-paragraph `<cite>`/`<epigraph>` into one node would hide a
+/// synthetic-page boundary inside it, restore a mid-block bookmark to the top,
+/// and stall confirmed-progress advancement across the whole block. So every
+/// structural construct stays **one flat top-level node per source paragraph**,
+/// merely role-tagged.
+enum Fb2BlockRole {
+  /// An ordinary body paragraph (the default; renders as it does today).
+  body,
+
+  /// A paragraph inside a `<cite>` block — an indented italic quote line.
+  cite,
+
+  /// A paragraph inside an `<epigraph>` (the container is flattened away) — an
+  /// indented italic quote line.
+  epigraph,
+
+  /// A `<text-author>` attribution line — rendered right-aligned, italic, with
+  /// an em-dash (the "letter on the right half" the owner reported).
+  textAuthor,
+
+  /// A `<subtitle>` — a centered sub-heading.
+  subtitle,
+
+  /// A `<subtitle>` whose collapsed text is asterisks-only (`* * *`) — a
+  /// centered scene-break ornament (no body text counted differently).
+  sceneBreak,
+}
+
+/// A flat paragraph-like node: an ordered list of inline [Fb2InlineRun]s (so
+/// emphasis / strong survive as styled spans rather than being flattened to
+/// plain text), tagged with a structural [role].
+///
+/// One [Fb2Paragraph] is emitted **per source `<p>`/line** regardless of role
+/// (a `<cite>`'s three `<p>`s → three role=`cite` nodes; an `<epigraph>`'s inner
+/// `<p>`/`<text-author>` → flat role=`epigraph`/`textAuthor` nodes), so the flat
+/// 1-node-per-paragraph navigation invariant holds for every construct.
 final class Fb2Paragraph extends Fb2Node {
-  const Fb2Paragraph({required super.charOffset, required this.runs});
+  const Fb2Paragraph({
+    required super.charOffset,
+    required this.runs,
+    this.role = Fb2BlockRole.body,
+  });
 
   /// The inline runs in document order.
   final List<Fb2InlineRun> runs;
+
+  /// The structural role driving this paragraph's rendering (default [body]).
+  final Fb2BlockRole role;
 
   /// The concatenated plain text (used for char counting / search).
   String get text => runs.map((r) => r.text).join();
 
   @override
-  List<Object?> get props => [charOffset, runs];
+  int get textLength => _runsTextLength(runs);
+
+  @override
+  List<Object?> get props => [charOffset, runs, role];
 }
 
 /// A section title / heading. [level] is the 1-based section-nesting depth
@@ -217,44 +286,92 @@ final class Fb2Heading extends Fb2Node {
   String get text => runs.map((r) => r.text).join();
 
   @override
+  int get textLength => _runsTextLength(runs);
+
+  @override
   List<Object?> get props => [charOffset, runs, level];
 }
 
 /// A reference to an embedded image (`<image href="#id"/>`). The bytes live in
 /// [Fb2Document.binaries] under [binaryId]; decode is deferred to the UI (lazy).
+///
+/// [caption] carries the `<image>` `title`/`alt` text when present (AC-F11). It
+/// is **decorative chrome** rendered under the image — it is deliberately NOT
+/// char-counted (an image stays a 0-char node), so adding caption support never
+/// shifts an existing bookmark (locked by the offset golden, AC-NF2).
 final class Fb2Image extends Fb2Node {
-  const Fb2Image({required super.charOffset, required this.binaryId});
+  const Fb2Image({
+    required super.charOffset,
+    required this.binaryId,
+    this.caption,
+  });
 
   /// The id (a key of [Fb2Document.binaries]) the image points at. May reference
   /// a binary that does not exist (degraded source) — the UI shows a placeholder.
   final String binaryId;
 
+  /// The optional caption (`<image>` `title`/`alt`), or `null`. Not char-counted.
+  final String? caption;
+
+  /// An image is a **0-char** node (bytes + caption are decorative chrome,
+  /// matching the parser, AC-NF2): adding caption support never shifts an offset.
   @override
-  List<Object?> get props => [charOffset, binaryId];
-}
-
-/// An `<epigraph>` block — degraded to a styled block of its inner paragraphs
-/// (content retained, never dropped; AC-CONTENT-LEGIBLE).
-final class Fb2Epigraph extends Fb2Node {
-  const Fb2Epigraph({required super.charOffset, required this.children});
-
-  /// The epigraph's inner block nodes (paragraphs, etc.).
-  final List<Fb2Node> children;
+  int get textLength => 0;
 
   @override
-  List<Object?> get props => [charOffset, children];
+  List<Object?> get props => [charOffset, binaryId, caption];
 }
 
-/// A `<poem>` / verse block. Each entry of [lines] is one verse line's inline
-/// runs; rendered line-broken (linearised legibly, never raw XML).
-final class Fb2Verse extends Fb2Node {
-  const Fb2Verse({required super.charOffset, required this.lines});
+/// One `<stanza>` of an [Fb2Verse]: an ordered group of verse [lines] (each a
+/// list of inline runs). Plain/isolate-transferable (no Flutter type).
+///
+/// Stanzas are the **grouping** lost by the pre-round-1 flat-`<v>` parse: a poem
+/// with two stanzas now preserves the break between them (the renderer puts
+/// vertical space between stanzas), rather than collapsing every `<v>` into one
+/// run-on block (AC-F7).
+class Fb2VerseStanza extends Equatable {
+  const Fb2VerseStanza({required this.lines});
 
-  /// Ordered verse lines, each a list of inline runs.
+  /// The stanza's verse lines, each a list of inline runs.
   final List<List<Fb2InlineRun>> lines;
 
   @override
-  List<Object?> get props => [charOffset, lines];
+  List<Object?> get props => [lines];
+}
+
+/// A `<poem>` / verse block that **preserves stanza grouping** (AC-F7). Each
+/// [Fb2VerseStanza] holds its own ordered verse lines; the parser iterates
+/// `<stanza>` → `<v>` (not a flat `descendantElements` over every `<v>`), so the
+/// break between stanzas survives.
+///
+/// A derived flat [lines] getter (every stanza's lines concatenated in order) is
+/// kept so the rare consumer that wants the raw line list need not learn the
+/// stanza shape — minimising churn (Eng "keep a flat `lines` getter if cheap").
+final class Fb2Verse extends Fb2Node {
+  const Fb2Verse({required super.charOffset, required this.stanzas});
+
+  /// The ordered stanzas (each a group of verse lines).
+  final List<Fb2VerseStanza> stanzas;
+
+  /// All verse lines flattened across every stanza, in document order — the
+  /// derived flat view kept for minimal consumer churn (stanza breaks are lost
+  /// in this view by design; use [stanzas] to render the breaks).
+  List<List<Fb2InlineRun>> get lines =>
+      [for (final stanza in stanzas) ...stanza.lines];
+
+  /// Every run's text length across every stanza/line — exactly what the parser
+  /// counted (it added each verse line's `_runsLength` to the running count).
+  @override
+  int get textLength {
+    var total = 0;
+    for (final line in lines) {
+      total += _runsTextLength(line);
+    }
+    return total;
+  }
+
+  @override
+  List<Object?> get props => [charOffset, stanzas];
 }
 
 /// A `<table>` linearised to rows of plain-text cells (a legible degradation of
@@ -265,6 +382,19 @@ final class Fb2Table extends Fb2Node {
 
   /// Rows of cells; each cell is its collapsed plain text.
   final List<List<String>> rows;
+
+  /// Every cell's collapsed-text length — exactly what the parser counted (it
+  /// added each cell's `text.length` to the running count).
+  @override
+  int get textLength {
+    var total = 0;
+    for (final row in rows) {
+      for (final cell in row) {
+        total += cell.length;
+      }
+    }
+    return total;
+  }
 
   @override
   List<Object?> get props => [charOffset, rows];
@@ -294,6 +424,13 @@ final class Fb2Footnote extends Fb2Node {
   /// The note's target id (the `#id` the link pointed at), for diagnostics.
   final String? noteId;
 
+  /// A footnote node is a **0-char** node: the visible [marker] is char-counted
+  /// on the paragraph that holds it (`_handleLink` adds the marker run there);
+  /// the footnote node itself advances the parser's count by nothing, so its
+  /// span is empty and the adjacent-node tiling stays exact.
+  @override
+  int get textLength => 0;
+
   @override
   List<Object?> get props => [charOffset, marker, noteText, noteId];
 }
@@ -302,9 +439,46 @@ final class Fb2Footnote extends Fb2Node {
 // Inline runs
 // ---------------------------------------------------------------------------
 
-/// The inline styling an [Fb2InlineRun] carries. FB2's MVP inline set is
-/// emphasis (italic) and strong (bold); everything else degrades to [plain].
-enum Fb2InlineStyle { plain, emphasis, strong }
+/// The summed text length of [runs] — the single definition of "a run list's
+/// char contribution", shared by every [Fb2Node.textLength] that is run-backed
+/// (paragraph / heading / verse). Mirrors `Fb2Parser._runsLength` exactly (the
+/// parser's char-count source), so a node's [Fb2Node.textLength] always equals
+/// the amount the parser advanced the running count by.
+int _runsTextLength(List<Fb2InlineRun> runs) {
+  var total = 0;
+  for (final run in runs) {
+    total += run.text.length;
+  }
+  return total;
+}
+
+/// The inline styling an [Fb2InlineRun] carries. The base set is emphasis
+/// (italic) and strong (bold); fb2-rich-formatting Round 1 adds
+/// [superscript]/[subscript]/[code]/[strikethrough] — these style **text that
+/// was already retained + char-counted** (so tagging them carries zero charOffset
+/// risk). Anything still unrecognised degrades to [plain].
+enum Fb2InlineStyle {
+  /// No inline styling.
+  plain,
+
+  /// `<emphasis>`/`<i>` — italic.
+  emphasis,
+
+  /// `<strong>`/`<b>` — bold.
+  strong,
+
+  /// `<sup>` — superscript (true baseline-shift + smaller size in the renderer).
+  superscript,
+
+  /// `<sub>` — subscript (true baseline-shift + smaller size in the renderer).
+  subscript,
+
+  /// `<code>` — monospace.
+  code,
+
+  /// `<strikethrough>` — line-through.
+  strikethrough,
+}
 
 /// A run of inline text with a single [style]. A paragraph is an ordered list of
 /// these, so `the <emphasis>quick</emphasis> fox` becomes three runs

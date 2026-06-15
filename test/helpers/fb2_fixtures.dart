@@ -332,6 +332,148 @@ String fb2WithEpigraph() => fb2Envelope(
     );
 
 // ---------------------------------------------------------------------------
+// fb2-rich-formatting Round 1 — structural-markup fixtures (cite, epigraph+
+// author, subtitle/scene-break, multi-stanza poem, inline styles, captioned
+// image). Realistic content; sized tiny (one synthetic page each) like the
+// other canonical builders.
+// ---------------------------------------------------------------------------
+
+/// A `<cite>` with two inner `<p>`s → two flat role=cite nodes (AC-F2).
+String fb2WithCite() => fb2Envelope(
+      description: titleInfo(bookTitle: 'Cited', lastName: 'Editor'),
+      body: '<body><section><title><p>Letter</p></title>'
+          '<cite>'
+          '<p>The die is cast.</p>'
+          '<p>We march at dawn.</p>'
+          '</cite>'
+          '<p>So the general wrote, and the army moved.</p>'
+          '</section></body>',
+    );
+
+/// A `<cite>` carrying an inner `<text-author>` → role=cite line + role=
+/// textAuthor attribution (AC-F2/F3).
+String fb2WithCiteAuthor() => fb2Envelope(
+      description: titleInfo(bookTitle: 'Cited Author', lastName: 'Editor'),
+      body: '<body><section><title><p>Maxim</p></title>'
+          '<cite>'
+          '<p>All that is gold does not glitter.</p>'
+          '<text-author>J. R. R. Tolkien</text-author>'
+          '</cite>'
+          '<p>He copied the line into his notebook.</p>'
+          '</section></body>',
+    );
+
+/// An `<epigraph>` carrying an inner `<text-author>` → flat role=epigraph line +
+/// role=textAuthor attribution; the container is gone (AC-F4).
+String fb2WithEpigraphAuthor() => fb2Envelope(
+      description: titleInfo(bookTitle: 'Epigraphed', lastName: 'Editor'),
+      body: '<body><section><title><p>Opening</p></title>'
+          '<epigraph>'
+          '<p>Vengeance is mine; I will repay.</p>'
+          '<text-author>Romans 12:19</text-author>'
+          '</epigraph>'
+          '<p>Everything was in confusion in the Oblonskys house.</p>'
+          '</section></body>',
+    );
+
+/// A nested epigraph-containing-a-cite, plus an author → exercises the flat
+/// emit of cite-in-epigraph (AC-NF2 nested edge case).
+String fb2EpigraphWithCite() => fb2Envelope(
+      description: titleInfo(bookTitle: 'Nested Quote', lastName: 'Editor'),
+      body: '<body><section><title><p>Opening</p></title>'
+          '<epigraph>'
+          '<cite><p>A quote within a quote.</p></cite>'
+          '<text-author>Anon</text-author>'
+          '</epigraph>'
+          '<p>The chapter began in earnest.</p>'
+          '</section></body>',
+    );
+
+/// A real `<subtitle>` sub-heading (AC-F5).
+String fb2WithSubtitle() => fb2Envelope(
+      description: titleInfo(bookTitle: 'Subtitled', lastName: 'Author'),
+      body: '<body><section><title><p>Part One</p></title>'
+          '<subtitle>In which a journey begins</subtitle>'
+          '<p>They set out before the sun was up.</p>'
+          '</section></body>',
+    );
+
+/// A `<subtitle>` whose text is asterisks-only → a scene-break ornament (AC-F5).
+String fb2WithSceneBreak() => fb2Envelope(
+      description: titleInfo(bookTitle: 'Broken', lastName: 'Author'),
+      body: '<body><section><title><p>Chapter</p></title>'
+          '<p>The first scene ended here.</p>'
+          '<subtitle>* * *</subtitle>'
+          '<p>And much later, the second began.</p>'
+          '</section></body>',
+    );
+
+/// A `<poem>` with **two** `<stanza>`s (so the stanza break must survive),
+/// plus a poem `<title>` and a `<text-author>` (whose chars must NOT be counted
+/// — AC-F7 / AC-NF2).
+String fb2MultiStanzaPoem() => fb2Envelope(
+      description: titleInfo(bookTitle: 'Stanzas', lastName: 'Poet'),
+      body: '<body><section><title><p>Poem</p></title>'
+          '<poem>'
+          '<title><p>The Tyger</p></title>'
+          '<stanza>'
+          '<v>Tyger Tyger, burning bright,</v>'
+          '<v>In the forests of the night;</v>'
+          '</stanza>'
+          '<stanza>'
+          '<v>What immortal hand or eye,</v>'
+          '<v>Could frame thy fearful symmetry?</v>'
+          '</stanza>'
+          '<text-author>William Blake</text-author>'
+          '</poem>'
+          '</section></body>',
+    );
+
+/// A `<poem>` with one real `<stanza>` (≥2 `<v>`) **plus a stray `<v>` directly
+/// under `<poem>`** (outside any stanza). DTD-invalid, but real files do it — and
+/// it is the offset-drift regression guard: a pure `<stanza>`→`<v>` walk would
+/// DROP the stray line from both rendering and the char count, shrinking
+/// `totalChars` and shifting every stored bookmark/confirmed offset for the book.
+/// The parser must preserve every `<v>` in document order. The poem `<title>` is
+/// present (and must NOT be char-counted, like the multi-stanza fixture).
+String fb2PoemStrayV() => fb2Envelope(
+      description: titleInfo(bookTitle: 'Stray Verse', lastName: 'Poet'),
+      body: '<body><section><title><p>Poem</p></title>'
+          '<poem>'
+          '<title><p>Fragment</p></title>'
+          '<stanza>'
+          '<v>The first line sits inside a stanza,</v>'
+          '<v>and the second keeps it company.</v>'
+          '</stanza>'
+          '<v>But this loose line floats free of any stanza.</v>'
+          '</poem>'
+          '</section></body>',
+    );
+
+/// A paragraph exercising every Round-1 inline style: sup, sub, code, strike
+/// (their text was already retained + counted — this fixture tags them; AC-F8).
+String fb2WithInlineStyles() => fb2Envelope(
+      description: titleInfo(bookTitle: 'Inlines', lastName: 'Author'),
+      body: '<body><section><title><p>Notation</p></title>'
+          '<p>Water is H<sub>2</sub>O and energy is E=mc<sup>2</sup>; '
+          'run <code>git status</code> now, '
+          'and this is <strikethrough>wrong</strikethrough> deleted.</p>'
+          '</section></body>',
+    );
+
+/// An `<image>` carrying a `title` caption → caption rendered, NOT char-counted
+/// (the image stays a 0-char node — AC-F11 / AC-NF2).
+String fb2WithCaptionedImage() => fb2Envelope(
+      description: titleInfo(bookTitle: 'Plated', lastName: 'Engraver'),
+      body: '<body><section><title><p>Frontispiece</p></title>'
+          '<image l:href="#plate.png" title="The harbour at dawn"/>'
+          '<p>The plate faced the title page.</p>'
+          '</section></body>',
+      binaries: '<binary id="plate.png" content-type="image/png">'
+          '$tinyPngBase64</binary>',
+    );
+
+// ---------------------------------------------------------------------------
 // Degradation edge cases (unknown blocks/inlines, empty-line, annotation,
 // plain links, verse without <v>, paragraphs directly under <body>).
 // ---------------------------------------------------------------------------

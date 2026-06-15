@@ -315,15 +315,38 @@ class _ContentBuilder {
     );
   }
 
-  /// Visits a block-level element (paragraph, image, epigraph, poem, table, …).
+  /// Visits a block-level element (paragraph, image, epigraph, poem, table, …),
+  /// tagging structural paragraphs with their [Fb2BlockRole] (cite / subtitle /
+  /// scene-break, etc.) so the renderer can style them book-like (Round 1).
   /// Unknown blocks degrade to a paragraph of their text (never dropped).
-  void visitBlock(XmlElement el, {required int headingLevel}) {
+  ///
+  /// [role] is the role to tag plain `<p>`s emitted under this element — it is
+  /// how a `<cite>`/`<epigraph>` propagates its role to its inner paragraphs
+  /// **without** a nesting container (the flat 1-node-per-paragraph rule).
+  void visitBlock(
+    XmlElement el, {
+    required int headingLevel,
+    Fb2BlockRole role = Fb2BlockRole.body,
+  }) {
     switch (Fb2Parser._local(el)) {
       case 'p':
+        _emitParagraph(el, role: role);
       case 'subtitle':
+        _emitSubtitle(el);
       case 'text-author':
+        // An attribution line: right-aligned em-dash (AC-F3). Tagged textAuthor
+        // wherever it appears (top-level, inside a cite, or inside an epigraph).
+        _emitParagraph(el, role: Fb2BlockRole.textAuthor);
       case 'cite':
-        _emitParagraph(el);
+        // A <cite>'s inner <p>s → flat role=cite nodes (one per <p>); a nested
+        // <text-author> inside it stays textAuthor (AC-F2). No container node.
+        for (final child in el.childElements) {
+          visitBlock(
+            child,
+            headingLevel: headingLevel,
+            role: Fb2BlockRole.cite,
+          );
+        }
       case 'empty-line':
         // A blank separator paragraph (keeps vertical rhythm; no content drop).
         nodes.add(Fb2Paragraph(charOffset: charCount, runs: const []));
@@ -338,66 +361,142 @@ class _ContentBuilder {
       case 'annotation':
         // Annotation = a block of paragraphs; degrade to paragraphs.
         for (final child in el.childElements) {
-          visitBlock(child, headingLevel: headingLevel);
+          visitBlock(child, headingLevel: headingLevel, role: role);
         }
       default:
         // Any other element: keep its text as a paragraph so nothing is lost
         // and raw XML never leaks. (A `cite`'s inner <p>s would already match.)
         if (el.childElements.isEmpty) {
-          _emitParagraph(el);
+          _emitParagraph(el, role: role);
         } else {
           for (final child in el.childElements) {
-            visitBlock(child, headingLevel: headingLevel);
+            visitBlock(child, headingLevel: headingLevel, role: role);
           }
         }
     }
   }
 
-  void _emitParagraph(XmlElement p) {
+  void _emitParagraph(XmlElement p, {Fb2BlockRole role = Fb2BlockRole.body}) {
     final runs = <Fb2InlineRun>[];
     final offset = charCount;
     _appendInline(p, runs);
     charCount += _runsLength(runs);
-    nodes.add(Fb2Paragraph(charOffset: offset, runs: runs));
+    nodes.add(Fb2Paragraph(charOffset: offset, runs: runs, role: role));
   }
+
+  /// Emits a `<subtitle>` as a centered sub-heading (role=subtitle), OR — when
+  /// its collapsed text is asterisks-only (`***` / `* * *`) — a centered
+  /// scene-break ornament (role=sceneBreak). The text is char-counted identically
+  /// either way (it always went through `_appendInline`/`_runsLength`), so the
+  /// sceneBreak classification carries no charOffset change (AC-NF2).
+  void _emitSubtitle(XmlElement subtitle) {
+    final runs = <Fb2InlineRun>[];
+    final offset = charCount;
+    _appendInline(subtitle, runs);
+    charCount += _runsLength(runs);
+    final collapsed = Fb2Parser._collapse(runs.map((r) => r.text).join());
+    final isOrnament =
+        collapsed.isNotEmpty && _asterisksOnly.hasMatch(collapsed);
+    nodes.add(
+      Fb2Paragraph(
+        charOffset: offset,
+        runs: runs,
+        role: isOrnament ? Fb2BlockRole.sceneBreak : Fb2BlockRole.subtitle,
+      ),
+    );
+  }
+
+  /// A subtitle made only of asterisks (and the spaces between them): a scene
+  /// break, not a real sub-heading.
+  static final RegExp _asterisksOnly = RegExp(r'^[\*\s]+$');
 
   void _emitImage(XmlElement image) {
     final ref = Fb2Parser._imageRef(image);
     if (ref == null) return; // a hrefless image carries no content
-    nodes.add(Fb2Image(charOffset: charCount, binaryId: ref));
+    // Caption (title/alt) is decorative chrome — carried for the renderer but
+    // deliberately NOT char-counted (the image stays a 0-char node; AC-F11).
+    final caption = _imageCaption(image);
+    nodes.add(Fb2Image(charOffset: charCount, binaryId: ref, caption: caption));
   }
 
+  /// The `<image>` caption from its `title` or `alt` attribute (collapsed), or
+  /// `null` when neither is present/non-empty.
+  String? _imageCaption(XmlElement image) {
+    final raw = image.getAttribute('title') ?? image.getAttribute('alt');
+    if (raw == null) return null;
+    final collapsed = Fb2Parser._collapse(raw);
+    return collapsed.isEmpty ? null : collapsed;
+  }
+
+  /// Emits an `<epigraph>` as **flat** role=`epigraph` paragraphs (the container
+  /// is gone — fb2-rich-formatting Round 1). Each inner `<p>` becomes one flat
+  /// role=epigraph node and an inner `<text-author>` a flat role=textAuthor node,
+  /// so a synthetic-page boundary inside the epigraph stays visible and a
+  /// mid-epigraph bookmark restores correctly (the navigation-corruption fix).
   void _emitEpigraph(XmlElement epigraph) {
-    final offset = charCount;
-    final children = <Fb2Node>[];
-    final saved = nodes.length;
     for (final child in epigraph.childElements) {
-      visitBlock(child, headingLevel: 1);
+      visitBlock(child, headingLevel: 1, role: Fb2BlockRole.epigraph);
     }
-    // Move the just-emitted nodes into the epigraph's children block.
-    children.addAll(nodes.sublist(saved));
-    nodes.removeRange(saved, nodes.length);
-    nodes.add(Fb2Epigraph(charOffset: offset, children: children));
   }
 
   void _emitVerse(XmlElement poem) {
     final offset = charCount;
-    final lines = <List<Fb2InlineRun>>[];
-    for (final stanza
-        in poem.descendantElements.where((e) => Fb2Parser._local(e) == 'v')) {
-      final runs = <Fb2InlineRun>[];
-      _appendInline(stanza, runs);
-      charCount += _runsLength(runs);
-      lines.add(runs);
+    final stanzas = <Fb2VerseStanza>[];
+
+    // Walk the poem's DIRECT children in document order, grouping by <stanza>
+    // while ALSO preserving any stray <v> placed directly under <poem> (outside
+    // a stanza). The grouping between stanzas survives (AC-F7), AND no <v> is
+    // ever dropped: a (DTD-invalid but cheap-to-handle) loose <v> would, under a
+    // pure <stanza>→<v> walk, be silently lost from BOTH rendering and the char
+    // count → totalChars would shrink and every stored bookmark/confirmed offset
+    // for that book would shift on the next open (the offset-drift class the
+    // golden protects). Consecutive loose <v>s accumulate into one "loose"
+    // stanza, flushed at the next <stanza> boundary / poem end — so the char
+    // count equals the old "every <v>" accounting (byte-identical totalChars for
+    // ANY poem). Poem <title>/<text-author> chars are intentionally NOT counted
+    // (unchanged from the pre-round-1 <v> path).
+    var loose = <List<Fb2InlineRun>>[];
+    void flushLoose() {
+      if (loose.isNotEmpty) {
+        stanzas.add(Fb2VerseStanza(lines: loose));
+        loose = <List<Fb2InlineRun>>[];
+      }
     }
-    // A poem may also carry a <title>/subtitle; keep its text in a leading line.
-    if (lines.isEmpty) {
+
+    List<Fb2InlineRun> lineRuns(XmlElement v) {
+      final runs = <Fb2InlineRun>[];
+      _appendInline(v, runs);
+      charCount += _runsLength(runs);
+      return runs;
+    }
+
+    for (final child in poem.childElements) {
+      switch (Fb2Parser._local(child)) {
+        case 'stanza':
+          flushLoose(); // a stanza boundary ends any run of loose lines
+          final lines = <List<Fb2InlineRun>>[];
+          for (final v
+              in child.childElements.where((e) => Fb2Parser._local(e) == 'v')) {
+            lines.add(lineRuns(v));
+          }
+          if (lines.isNotEmpty) stanzas.add(Fb2VerseStanza(lines: lines));
+        case 'v':
+          // A stray <v> outside any <stanza> — accumulate into the loose group.
+          loose.add(lineRuns(child));
+      }
+    }
+    flushLoose(); // any trailing loose lines
+
+    // A poem with no <stanza>/<v> at all (e.g. only a <title>) keeps its inline
+    // text as a single-line single stanza so nothing is dropped (the legible
+    // fallback).
+    if (stanzas.isEmpty) {
       final runs = <Fb2InlineRun>[];
       _appendInline(poem, runs);
       charCount += _runsLength(runs);
-      lines.add(runs);
+      stanzas.add(Fb2VerseStanza(lines: [runs]));
     }
-    nodes.add(Fb2Verse(charOffset: offset, lines: lines));
+    nodes.add(Fb2Verse(charOffset: offset, stanzas: stanzas));
   }
 
   void _emitTable(XmlElement table) {
@@ -439,10 +538,23 @@ class _ContentBuilder {
           case 'strong':
           case 'b':
             _appendInline(node, runs, style: Fb2InlineStyle.strong);
+          // The Round-1 inline styles: their text was ALREADY retained + counted
+          // (the old `default` branch recursed) — we only TAG the style now, so
+          // the char count is byte-identical (AC-NF2). `<sup>`/`<sub>` get a true
+          // baseline-shift in the renderer; `<code>` monospace; the rest
+          // line-through.
+          case 'sup':
+            _appendInline(node, runs, style: Fb2InlineStyle.superscript);
+          case 'sub':
+            _appendInline(node, runs, style: Fb2InlineStyle.subscript);
+          case 'code':
+            _appendInline(node, runs, style: Fb2InlineStyle.code);
+          case 'strikethrough':
+            _appendInline(node, runs, style: Fb2InlineStyle.strikethrough);
           case 'a':
             _handleLink(node, runs, style);
           default:
-            // Any other inline element (style/sub/sup/code…) → keep its text.
+            // Any other inline element (style/…) → keep its text, inherited style.
             _appendInline(node, runs, style: style);
         }
       }

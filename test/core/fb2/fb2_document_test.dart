@@ -94,27 +94,72 @@ void main() {
       expect(a, equals(b));
     });
 
-    test('Fb2Image equality', () {
+    test('Fb2Image equality (incl. caption)', () {
       final a = Fb2Image(charOffset: 0, binaryId: mark(4));
       final b = Fb2Image(charOffset: 0, binaryId: mark(4));
       expect(identical(a, b), isFalse);
       expect(a, equals(b));
       expect(a, isNot(equals(Fb2Image(charOffset: 1, binaryId: mark(4)))));
+      // A differing caption breaks equality; default caption is null.
+      expect(a.caption, isNull);
+      expect(
+        a,
+        isNot(equals(Fb2Image(charOffset: 0, binaryId: mark(4), caption: 'c'))),
+      );
     });
 
-    test('Fb2Verse equality', () {
-      final a = Fb2Verse(
+    test('Fb2Paragraph role defaults to body and participates in equality', () {
+      final body = Fb2Paragraph(charOffset: 0, runs: [Fb2InlineRun(mark(13))]);
+      expect(body.role, Fb2BlockRole.body);
+      final cite = Fb2Paragraph(
         charOffset: 0,
+        runs: [Fb2InlineRun(mark(13))],
+        role: Fb2BlockRole.cite,
+      );
+      // Same runs/offset but a different role ⇒ not equal (role is in props).
+      expect(body, isNot(equals(cite)));
+    });
+
+    test('Fb2Verse equality (stanza-grouped) + flat lines getter', () {
+      Fb2Verse build() => Fb2Verse(
+            charOffset: 0,
+            stanzas: [
+              Fb2VerseStanza(
+                lines: [
+                  [Fb2InlineRun(mark(5))],
+                  [Fb2InlineRun(mark(6))],
+                ],
+              ),
+              Fb2VerseStanza(
+                lines: [
+                  [Fb2InlineRun(mark(7))],
+                ],
+              ),
+            ],
+          );
+      final a = build();
+      final b = build();
+      expect(identical(a, b), isFalse);
+      expect(a, equals(b));
+      // The derived flat `lines` getter concatenates every stanza's lines in
+      // document order (the minimal-churn view; AC-F7).
+      expect(a.lines, hasLength(3));
+      expect(a.lines.map((l) => l.map((r) => r.text).join()).toList(), [
+        'note-5',
+        'note-6',
+        'note-7',
+      ]);
+    });
+
+    test('Fb2VerseStanza equality', () {
+      final a = Fb2VerseStanza(
         lines: [
-          [Fb2InlineRun(mark(5))],
-          [Fb2InlineRun(mark(6))],
+          [Fb2InlineRun(mark(8))],
         ],
       );
-      final b = Fb2Verse(
-        charOffset: 0,
+      final b = Fb2VerseStanza(
         lines: [
-          [Fb2InlineRun(mark(5))],
-          [Fb2InlineRun(mark(6))],
+          [Fb2InlineRun(mark(8))],
         ],
       );
       expect(identical(a, b), isFalse);
@@ -138,22 +183,10 @@ void main() {
       expect(a, equals(b));
     });
 
-    test('Fb2Epigraph equality', () {
-      final a = Fb2Epigraph(
-        charOffset: 0,
-        children: [
-          Fb2Paragraph(charOffset: 0, runs: [Fb2InlineRun(mark(9))]),
-        ],
-      );
-      final b = Fb2Epigraph(
-        charOffset: 0,
-        children: [
-          Fb2Paragraph(charOffset: 0, runs: [Fb2InlineRun(mark(9))]),
-        ],
-      );
-      expect(identical(a, b), isFalse);
-      expect(a, equals(b));
-    });
+    // NOTE: the Fb2Epigraph container was removed in fb2-rich-formatting Round 1
+    // — an <epigraph> now emits FLAT role=epigraph paragraphs (no nested
+    // container), so there is no Fb2Epigraph type to value-equate. The flat
+    // emit is covered by the parser specs (TC-FMT-EPI-*).
 
     test('Fb2Footnote equality + fields', () {
       final a = Fb2Footnote(
@@ -178,6 +211,20 @@ void main() {
       expect(const Fb2InlineRun.emphasis('x').style, Fb2InlineStyle.emphasis);
       expect(const Fb2InlineRun.strong('x').style, Fb2InlineStyle.strong);
       expect(const Fb2InlineRun('x').style, Fb2InlineStyle.plain);
+    });
+
+    test('Round-1 inline styles carry distinct, equality-affecting tags', () {
+      // The 4 new inline styles exist and differ from each other + plain.
+      const styles = [
+        Fb2InlineStyle.superscript,
+        Fb2InlineStyle.subscript,
+        Fb2InlineStyle.code,
+        Fb2InlineStyle.strikethrough,
+      ];
+      expect(styles.toSet(), hasLength(4));
+      final plain = Fb2InlineRun(mark(14));
+      final sup = Fb2InlineRun(mark(14), style: Fb2InlineStyle.superscript);
+      expect(plain, isNot(equals(sup)));
     });
   });
 
