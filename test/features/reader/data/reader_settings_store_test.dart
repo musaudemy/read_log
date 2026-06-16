@@ -188,11 +188,21 @@ void main() {
         ).lineSpacing;
         expect(
           token,
-          isIn(const ['tight', 'normal', 'relaxed', 'loose']),
+          isIn(const ['compact', 'tight', 'normal', 'relaxed', 'loose']),
           reason: '$s',
         );
         expect(decodeSpacingToken(token), s, reason: 'token=$token');
       }
+
+      // The new `compact` step round-trips through its own token (no schema
+      // change — the column is free-text TEXT).
+      expect(
+        ReaderSettingsCodec.encode(
+          ReaderSettings.defaults.withLineSpacing(ReadingLineSpacing.compact),
+        ).lineSpacing,
+        'compact',
+      );
+      expect(decodeSpacingToken('compact'), ReadingLineSpacing.compact);
 
       expect(
         ReaderSettingsCodec.encode(

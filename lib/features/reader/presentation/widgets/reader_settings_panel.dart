@@ -235,33 +235,14 @@ class _PanelBody extends StatelessWidget {
                     onSelectionChanged: (s) => cubit.setFontWeight(s.first),
                   ),
                 ),
-                // reader-display-2: the line-spacing (space between lines) 4-way
-                // control. Drives the body prose line-height (leading).
+                // reader-display-2: the line-spacing (space between lines)
+                // control. Drives the body prose line-height (leading). A −/+
+                // stepper (NOT a SegmentedButton) — the 5 steps (incl. the new
+                // `compact`) would overflow the narrow panel as text segments, so
+                // it mirrors the font-size stepper instead.
                 _Field(
                   label: 'Line spacing',
-                  child: SegmentedButton<ReadingLineSpacing>(
-                    key: const Key('reader_settings_line_spacing'),
-                    segments: const [
-                      ButtonSegment(
-                        value: ReadingLineSpacing.tight,
-                        label: Text('Tight'),
-                      ),
-                      ButtonSegment(
-                        value: ReadingLineSpacing.normal,
-                        label: Text('Normal'),
-                      ),
-                      ButtonSegment(
-                        value: ReadingLineSpacing.relaxed,
-                        label: Text('Relaxed'),
-                      ),
-                      ButtonSegment(
-                        value: ReadingLineSpacing.loose,
-                        label: Text('Loose'),
-                      ),
-                    ],
-                    selected: {settings.lineSpacing},
-                    onSelectionChanged: (s) => cubit.setLineSpacing(s.first),
-                  ),
+                  child: _LineSpacingStepper(settings: settings, cubit: cubit),
                 ),
                 // Epic A / A4: the in-app brightness dimmer. −/+ step the GLOBAL
                 // brightness (clamped in ReaderControlsConfig). Reaching it from
@@ -536,6 +517,72 @@ class _FontSizeStepper extends StatelessWidget {
           onPressed: ReadingTokens.isMaxStep(settings.fontSizeStep)
               ? null
               : cubit.increaseFontSize,
+        ),
+      ],
+    );
+  }
+}
+
+/// The line-spacing stepper (mirrors [_FontSizeStepper]): −/+ icons that step the
+/// per-book line spacing one notch tighter/looser, with a row of filled/outlined
+/// dots showing the current step among [ReadingTokens.orderedLineSpacings]. A
+/// stepper — not a 5-segment `SegmentedButton` — so the five steps (incl. the new
+/// `compact`) never overflow the narrow settings panel. Reuses the existing
+/// `setLineSpacing` setter (no new cubit API): − applies `lineSpacingDown`, +
+/// applies `lineSpacingUp`, a dot tap sets that step directly.
+class _LineSpacingStepper extends StatelessWidget {
+  const _LineSpacingStepper({required this.settings, required this.cubit});
+
+  final ReaderSettings settings;
+  final ReaderCubit cubit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final current = settings.lineSpacing;
+    return Row(
+      key: const Key('reader_settings_line_spacing'),
+      children: [
+        IconButton(
+          key: const Key('reader_settings_line_spacing_down'),
+          icon: const Icon(Icons.remove),
+          tooltip: 'Tighter',
+          onPressed: ReadingTokens.isMinLineSpacing(current)
+              ? null
+              : () =>
+                  cubit.setLineSpacing(ReadingTokens.lineSpacingDown(current)),
+        ),
+        Expanded(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (final step in ReadingTokens.orderedLineSpacings)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                  ),
+                  child: GestureDetector(
+                    onTap: () => cubit.setLineSpacing(step),
+                    child: Icon(
+                      step == current ? Icons.circle : Icons.circle_outlined,
+                      size: AppSpacing.md,
+                      color: step == current
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        IconButton(
+          key: const Key('reader_settings_line_spacing_up'),
+          icon: const Icon(Icons.add),
+          tooltip: 'Looser',
+          onPressed: ReadingTokens.isMaxLineSpacing(current)
+              ? null
+              : () =>
+                  cubit.setLineSpacing(ReadingTokens.lineSpacingUp(current)),
         ),
       ],
     );

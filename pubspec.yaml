@@ -97,6 +97,21 @@ dependencies:
   # HEAD: all five unchanged); its only transitive is `diffutil_dart` (a pure
   # leaf). Pinned exactly (not `^`) so the gated resolution can't drift.
   scrollable_positioned_list: 0.3.8
+  # hyphenatorx — pure-Dart Liang/TeX hyphenation for the reader's "text
+  # wrapping" (ragged-right body + real visible hyphens via width-aware `wrap()`;
+  # an empirical probe confirmed Flutter 3.35.7 breaks at a U+00AD soft hyphen but
+  # paints NO hyphen glyph — flutter/flutter#18443 — so real `-` is required).
+  # Deps: `flutter` only, env `>=3.0.0 <4.0.0` (admits Dart 3.9.2) — so `pub get`
+  # does NOT move the analyzer-7 / drift / test / bloc_test pin (the A0 gate:
+  # diffed against HEAD's pubspec.lock — all unchanged). Offline — patterns ship
+  # as bundled assets, no network. SIZE: the package declares `assets/` wholesale,
+  # so all 72 language JSONs bundle (~1.5 MB *compressed* in the APK), though only
+  # `ru` + `en_us` are loaded/parsed at runtime (per-paragraph dominant-script
+  # routing). Vendoring just those two patterns (~56 KB compressed) is a future
+  # size optimization — see TODO-HY2. The engine lives behind the
+  # `ReadingHyphenator` seam (`core/text/`). Revisit only alongside the
+  # drift/analyzer line.
+  hyphenatorx: ^1.5.11
 
 dev_dependencies:
   flutter_test:

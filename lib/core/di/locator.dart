@@ -12,6 +12,7 @@ import '../database/daos/reader_settings_dao.dart';
 import '../database/daos/reading_entry_dao.dart';
 import '../notifications/reminder_scheduler.dart';
 import '../reader/volume_key_channel.dart';
+import '../text/reading_hyphenator.dart';
 import '../utils/id_generator.dart';
 import '../../features/backup/data/backup_service.dart';
 import '../../features/backup/presentation/cubit/backup_cubit.dart';
@@ -77,6 +78,7 @@ Future<void> configureDependencies({
   BookFileStore? fileStore,
   CoverStore? coverStore,
   VolumeKeyChannel? volumeKeyChannel,
+  ReadingHyphenator? hyphenator,
 }) async {
   final idGen = newId ?? uuidV4;
   final db = database ?? await AppDatabase.open(newId: idGen);
@@ -101,6 +103,7 @@ Future<void> configureDependencies({
     fileStore: store,
     coverStore: covers,
     volumeKeyChannel: volumeKeyChannel,
+    hyphenator: hyphenator,
   );
 }
 
@@ -140,6 +143,7 @@ void registerDatabaseDependencies(
   BookFileStore? fileStore,
   CoverStore? coverStore,
   VolumeKeyChannel? volumeKeyChannel,
+  ReadingHyphenator? hyphenator,
 }) {
   // One app-wide clock for every "today"-dependent collaborator (parent
   // contract: no hidden DateTime.now()). Production ⇒ the real wall clock.
@@ -172,6 +176,16 @@ void registerDatabaseDependencies(
     ..registerLazySingleton<VolumeKeyChannel>(
       () => volumeKeyChannel ?? VolumeKeyChannel(),
       dispose: (channel) => channel.dispose(),
+    )
+    // The reader body-hyphenation seam (the "text wrapping" feature). Shared
+    // infra like the schedulers: an app-singleton whose `ru`+`en_us` patterns are
+    // loaded ONCE post-`runApp` in its own try/catch (`main.dart`, init-isolated).
+    // Production defaults to the real `hyphenatorx`-backed engine — inert until
+    // `load()` runs (isReady=false ⇒ identity), so a test that builds the DI graph
+    // without injecting one pays nothing and stays deterministic. Injected into
+    // the node view as a render-only dependency (NEVER into ReaderState).
+    ..registerSingleton<ReadingHyphenator>(
+      hyphenator ?? HyphenatorxReadingHyphenator(),
     )
     ..registerLazySingleton<BookDao>(() => getIt<AppDatabase>().bookDao)
     ..registerLazySingleton<ReadingEntryDao>(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/fb2/fb2_document.dart';
 import '../../../../core/fb2/synthetic_pages.dart';
+import '../../../../core/text/reading_hyphenator.dart';
 import '../../../../core/theme/theme.dart';
 import '../reader_selection_tracker.dart';
 import 'reader_node_view.dart';
@@ -34,6 +35,7 @@ class ReaderListItem extends StatelessWidget {
     this.highlights = const [],
     this.imageCacheWidth = kReaderImageCacheWidth,
     this.selectionTracker,
+    this.hyphenator = const NoopReadingHyphenator(),
     super.key,
   });
 
@@ -83,6 +85,11 @@ class ReaderListItem extends StatelessWidget {
   /// The aggregating selection tracker (Epic C / C-S2), or `null` in normal
   /// reading — forwarded to the prose [Fb2NodeView] for per-node capture.
   final ReaderSelectionTracker? selectionTracker;
+
+  /// The body-hyphenation seam (the "text wrapping" feature) — forwarded to the
+  /// [Fb2NodeView]. Defaults to the no-op so a test/caller that omits it renders
+  /// plain ragged-right unchanged.
+  final ReadingHyphenator hyphenator;
 
   /// Whether [index] is the first node of a NEW synthetic page relative to the
   /// node before it (`index > 0` and the page rose). Index 0 is the book start,
@@ -138,6 +145,7 @@ class ReaderListItem extends StatelessWidget {
       suppressIndent: _suppressIndent,
       imageCacheWidth: imageCacheWidth,
       selectionTracker: selectionTracker,
+      hyphenator: hyphenator,
     );
 
     if (!_startsNewPage) return view;

@@ -61,7 +61,11 @@ enum ReadingFontWeight {
 /// Persisted per-book + global default (an additive v6→v7
 /// `ReaderSettings.lineSpacing` column).
 enum ReadingLineSpacing {
-  /// The tightest leading (`1.25×`).
+  /// The tightest leading (`1.05×` — as tight as other reading apps; below the
+  /// former `tight` floor). The smallest step, listed first.
+  compact,
+
+  /// A tight leading (`1.25×`).
   tight,
 
   /// The default leading (`1.45×` — book-like, ≈ the prior body height).
@@ -77,17 +81,18 @@ enum ReadingLineSpacing {
 /// The body paragraph text alignment — the **single, one-line-flippable** body
 /// alignment knob (fb2-rich-formatting Round 2 / AC-F1 / AC-F1b).
 ///
-/// Default is [TextAlign.justify] for a book-like, even right margin. Flutter
-/// has **no automatic hyphenation**, so on a *narrow* column over a Cyrillic
-/// (Russian) corpus justify can open "rivers" of whitespace between words. If
-/// the owner's device eyeball (AC-F1b) shows that, flip THIS ONE LINE to
-/// [TextAlign.start] (ragged-right) — every body paragraph reads it, so the
-/// whole reader switches with a single edit (it is the seam TODO-FMT-4's
-/// user-facing toggle would later hang off; real hyphenation is TODO-FMT-1).
+/// Now **[TextAlign.start] (ragged-right)** — the "text wrapping" feature.
+/// Full-justify opened "rivers" of whitespace on a narrow Cyrillic column
+/// (Flutter has no native hyphenation, and an empirical probe confirmed it paints
+/// **no** glyph at a `U+00AD` soft break on Android — flutter/flutter#18443). So
+/// the body now reads ragged-right (no rivers) and a plain paragraph additionally
+/// breaks long words with a **real** hyphen via the width-aware
+/// `ReadingHyphenator` seam (see `_ParagraphView`). Flipping this one line back to
+/// `justify` would reintroduce the rivers.
 ///
 /// Applied ONLY to the `body` role (the structural roles — cite/epigraph/author/
 /// subtitle/scene-break/heading/verse — keep their own deliberate alignment).
-const TextAlign kBodyTextAlign = TextAlign.justify;
+const TextAlign kBodyTextAlign = TextAlign.start;
 
 /// The role a resolved reading [TextStyle] plays in the canvas (design-spec
 /// C.3 + fb2-rich-formatting Round 1). Each role derives its size/weight/style
@@ -504,6 +509,11 @@ abstract final class ReadingTokens {
   /// steps are tuned to be clearly distinct; `normal` (`1.45`) ≈ the prior
   /// per-step body leading, so an un-set book is visually unchanged.
   static const Map<ReadingLineSpacing, double> lineSpacingHeights = {
+    // `compact` (1.05) is the new tightest step — as tight as other reading
+    // apps, below the former `tight` floor. A multiplier ≥ 1.0 keeps adjacent
+    // Cyrillic ascenders/descenders from colliding (Flutter overflows the line
+    // box rather than clipping, but ≥ 1.05 stays clean on the serif faces).
+    ReadingLineSpacing.compact: 1.05,
     ReadingLineSpacing.tight: 1.25,
     ReadingLineSpacing.normal: 1.45,
     ReadingLineSpacing.relaxed: 1.7,
@@ -517,6 +527,41 @@ abstract final class ReadingTokens {
   /// The resolved body line-height multiplier for [spacing].
   static double lineHeightFor(ReadingLineSpacing spacing) =>
       lineSpacingHeights[spacing]!;
+
+  /// The ordered line-spacing steps (tightest → loosest) — drives the settings
+  /// panel's −/+ stepper (the 5 steps overflow a single `SegmentedButton`, so the
+  /// control mirrors the font-size stepper instead).
+  static const List<ReadingLineSpacing> orderedLineSpacings = [
+    ReadingLineSpacing.compact,
+    ReadingLineSpacing.tight,
+    ReadingLineSpacing.normal,
+    ReadingLineSpacing.relaxed,
+    ReadingLineSpacing.loose,
+  ];
+
+  /// The step one notch looser than [spacing], or [spacing] itself at the max
+  /// (`loose`).
+  static ReadingLineSpacing lineSpacingUp(ReadingLineSpacing spacing) {
+    final i = orderedLineSpacings.indexOf(spacing);
+    return i < orderedLineSpacings.length - 1
+        ? orderedLineSpacings[i + 1]
+        : spacing;
+  }
+
+  /// The step one notch tighter than [spacing], or [spacing] itself at the min
+  /// (`compact`).
+  static ReadingLineSpacing lineSpacingDown(ReadingLineSpacing spacing) {
+    final i = orderedLineSpacings.indexOf(spacing);
+    return i > 0 ? orderedLineSpacings[i - 1] : spacing;
+  }
+
+  /// Whether [spacing] is the loosest step (the `+` action disables).
+  static bool isMaxLineSpacing(ReadingLineSpacing spacing) =>
+      spacing == ReadingLineSpacing.loose;
+
+  /// Whether [spacing] is the tightest step (the `−` action disables).
+  static bool isMinLineSpacing(ReadingLineSpacing spacing) =>
+      spacing == ReadingLineSpacing.compact;
 
   /// The number of [FontWeight.values] steps a `<strong>` run is bumped above the
   /// body base (so strong stays visibly heavier than the chosen base).

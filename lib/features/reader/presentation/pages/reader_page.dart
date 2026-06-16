@@ -11,6 +11,7 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import '../../../../core/di/locator.dart';
 import '../../../../core/fb2/fb2_document.dart';
 import '../../../../core/reader/volume_key_channel.dart';
+import '../../../../core/text/reading_hyphenator.dart';
 import '../../../../core/theme/theme.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../domain/reader_action.dart';
@@ -1090,6 +1091,13 @@ class _LoadedCanvasState extends State<_LoadedCanvas> {
             // `Text.rich` (zero capture overhead). The tracker lives across the
             // mode toggle so a re-flow doesn't lose registrations mid-selection.
             selectionTracker: state.selectionMode ? _selectionTracker : null,
+            // The body-hyphenation seam (the "text wrapping" feature) — a
+            // render-only dependency resolved from getIt (guarded so a minimal
+            // test DI without it degrades to plain ragged-right). NEVER read from
+            // ReaderState (it's a stateful cache, not value-comparable).
+            hyphenator: getIt.isRegistered<ReadingHyphenator>()
+                ? getIt<ReadingHyphenator>()
+                : const NoopReadingHyphenator(),
           ),
         );
 

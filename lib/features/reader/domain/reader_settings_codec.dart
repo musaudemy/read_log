@@ -118,8 +118,10 @@ abstract final class ReaderSettingsCodec {
   static const String _weightMedium = 'medium';
   static const String _weightSemibold = 'semibold';
 
-  /// The line-spacing tokens (reader-display-2 v7). Encode emits only these;
+  /// The line-spacing tokens (reader-display-2 v7; `compact` added later, no
+  /// schema bump — the column is free-text TEXT). Encode emits only these;
   /// decode maps anything else (incl. `''`/unknown) to `normal` (the default).
+  static const String _spacingCompact = 'compact';
   static const String _spacingTight = 'tight';
   static const String _spacingNormal = 'normal';
   static const String _spacingRelaxed = 'relaxed';
@@ -247,6 +249,8 @@ abstract final class ReaderSettingsCodec {
 
   static String _encodeLineSpacing(ReadingLineSpacing s) {
     switch (s) {
+      case ReadingLineSpacing.compact:
+        return _spacingCompact;
       case ReadingLineSpacing.tight:
         return _spacingTight;
       case ReadingLineSpacing.normal:
@@ -263,6 +267,8 @@ abstract final class ReaderSettingsCodec {
   /// unknown — decodes to [ReadingLineSpacing.normal] (the default).
   static ReadingLineSpacing _decodeLineSpacing(String token) {
     switch (token) {
+      case _spacingCompact:
+        return ReadingLineSpacing.compact;
       case _spacingTight:
         return ReadingLineSpacing.tight;
       case _spacingRelaxed:

@@ -134,9 +134,12 @@ lib/
       reminder_scheduler.dart     #   interface + LocalNotificationsReminderScheduler + NoopReminderScheduler
       reminder_book.dart          #   minimal ReminderBook value type (keeps core/notifications book-agnostic)
     progress/                     # ProgressEngine (PURE): pagesReadForDay (the clamp) + recomputeBook (the one walk) + ReadingEntry
+    text/                         # ReadingHyphenator seam (reader "text wrapping"): hyphenatorx-backed ru+en_us
+                                  #   real-hyphen width-wrap + NoopReadingHyphenator; loaded post-runApp (init-isolated)
     utils/                        # DateRange/Period (+ navigable windows: monthGridDays/weeksIn/monthsIn + pure folds),
                                   #   date_x (civilDate), Result, failures, id_generator (uuid seam), zero_fill, hhmm  ← shared
-    theme/                        # M3 tokens, light/dark ThemeData, typography, spacing, reading_theme (reader palettes/fonts)
+    theme/                        # M3 tokens, light/dark ThemeData, typography, spacing, reading_theme (reader palettes/fonts;
+                                  #   body is ragged-right `kBodyTextAlign` + 5-step line spacing incl. `compact` 1.05×)
     widgets/                      # StatTile, EmptyState, AppTextField, ProgressBar, StreakChip, confirmDestructive()
     backup/                       # backup v3 (pure): snapshot.dart (generic per-table dump + reminder denylist),
                                   #   backup_archive.dart (zip read/write + zip-slip sanitize)

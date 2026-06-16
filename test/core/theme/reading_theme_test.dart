@@ -97,6 +97,69 @@ void main() {
       expect(ReadingTokens.isMaxStep(ReadingFontSizeStep.xxl), isTrue);
       expect(ReadingTokens.isMinStep(ReadingFontSizeStep.xs), isTrue);
     });
+
+    // The new `compact` line-spacing step: 5 monotonic steps, compact the
+    // tightest (below the former `tight` floor), no schema change.
+    test('line-spacing steps: 5 entries, monotonic compact<tight<…<loose', () {
+      const h = ReadingTokens.lineSpacingHeights;
+      expect(h.length, 5);
+      expect(h[ReadingLineSpacing.compact], 1.05);
+      expect(h[ReadingLineSpacing.tight], 1.25);
+      expect(h[ReadingLineSpacing.normal], 1.45);
+      expect(h[ReadingLineSpacing.relaxed], 1.7);
+      expect(h[ReadingLineSpacing.loose], 1.95);
+
+      const ordered = ReadingTokens.orderedLineSpacings;
+      expect(ordered.length, 5);
+      expect(ordered.first, ReadingLineSpacing.compact);
+      expect(ordered.last, ReadingLineSpacing.loose);
+      for (var i = 1; i < ordered.length; i++) {
+        expect(
+          ReadingTokens.lineHeightFor(ordered[i]),
+          greaterThan(ReadingTokens.lineHeightFor(ordered[i - 1])),
+          reason: '${ordered[i]} must be looser than ${ordered[i - 1]}',
+        );
+      }
+      // compact is genuinely tighter than the former floor (tight), and a clean
+      // ≥ 1.0 so adjacent lines never clip.
+      expect(
+        ReadingTokens.lineHeightFor(ReadingLineSpacing.compact),
+        lessThan(ReadingTokens.lineHeightFor(ReadingLineSpacing.tight)),
+      );
+      expect(
+        ReadingTokens.lineHeightFor(ReadingLineSpacing.compact),
+        greaterThanOrEqualTo(1.0),
+      );
+      expect(ReadingTokens.defaultLineSpacing, ReadingLineSpacing.normal);
+    });
+
+    test('lineSpacingUp/Down clamp at the ends', () {
+      expect(
+        ReadingTokens.lineSpacingDown(ReadingLineSpacing.normal),
+        ReadingLineSpacing.tight,
+      );
+      expect(
+        ReadingTokens.lineSpacingUp(ReadingLineSpacing.normal),
+        ReadingLineSpacing.relaxed,
+      );
+      expect(
+        ReadingTokens.lineSpacingDown(ReadingLineSpacing.compact),
+        ReadingLineSpacing.compact,
+      );
+      expect(
+        ReadingTokens.lineSpacingUp(ReadingLineSpacing.loose),
+        ReadingLineSpacing.loose,
+      );
+      expect(
+        ReadingTokens.isMinLineSpacing(ReadingLineSpacing.compact),
+        isTrue,
+      );
+      expect(ReadingTokens.isMaxLineSpacing(ReadingLineSpacing.loose), isTrue);
+      expect(
+        ReadingTokens.isMinLineSpacing(ReadingLineSpacing.tight),
+        isFalse,
+      );
+    });
   });
 
   group('ReadingTextStyles.resolve', () {

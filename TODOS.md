@@ -12,6 +12,45 @@ design; see the plans under `plans/` for full reviews.
 
 ---
 
+## From Reader text-wrapping (hyphenation) + Compact line spacing (2026-06-15 — `plans/2026-06-15/reader-hyphenation-and-line-spacing.md`)
+
+**Shipped:** the FB2 reader body now reads **ragged-right** (full-justify dropped — it opened
+whitespace "rivers" on a narrow Cyrillic column) and a **plain** body paragraph breaks long
+words with a **real hyphen** via the `ReadingHyphenator` seam (`core/text/reading_hyphenator.dart`,
+backed by `hyphenatorx`; `ru`+`en_us`; per-paragraph script routing; render-only via a
+width-aware `wrap()` in a `LayoutBuilder`; bounded LRU; loaded post-`runApp`, init-isolated).
+A new **Compact** line-spacing step (1.05×, below Tight) was added via the `−/dots/+` stepper
+(schema-free — `line_spacing` is a free-text column). An empirical probe confirmed Flutter
+3.35.7 paints **no** glyph at a `U+00AD` soft break on Android (flutter/flutter#18443), hence
+the real-hyphen width-wrap. Hyphenation runs ONLY on the **no-highlight + no-selection + plain**
+path, so the char-offset model (highlights/selection/synthetic-pages) is byte-identical to
+before. **No DB migration.**
+
+### TODO-HY1 — User on/off toggle for hyphenation  `[ ]`
+- **What:** a reader-settings switch to disable hyphenation (it is **always-on** today).
+- **Why deferred:** a persisted toggle needs a new `ReaderSettings` column = a v8→v9 migration;
+  always-on is the e-reader default and was the owner's pick.
+- **Already in place:** the render path already short-circuits to identity when the hyphenator
+  isn't ready, so wiring a toggle is just a persisted bool + extending the `_ParagraphView` gate
+  with `&& settings.hyphenate` (and a codec token like the other settings).
+
+### TODO-HY2 — Vendor only ru+en_us patterns (APK size)  `[ ]`
+- **What:** `hyphenatorx` declares `assets/` wholesale, so **all 72** language JSONs bundle
+  (~1.5 MB *compressed* in the APK) though only `ru`+`en_us` are loaded/parsed at runtime.
+- **Why deferred:** 1.5 MB is acceptable for now. Vendoring the two patterns (~56 KB compressed)
+  + the tiny pure engine (`calculationhelper`/`letterutil`/`pattern`, ~16 KB, BSD-3) into
+  `core/hyphenation/` would drop the package dep and the bloat — construct
+  `Hyphenator(LanguageConfig(loadedJson), ...)` from vendored assets.
+
+### TODO-HY3 — Hyphenate styled / cite-epigraph paragraphs  `[ ]`
+- **What:** today only **all-plain** body paragraphs hyphenate; a paragraph containing an
+  emphasis/strong run, and cite/epigraph blocks, render ragged-right without word-breaking.
+- **Why deferred:** the width-aware `wrap()` works on a plain string (it loses inline runs); a
+  rich-run-aware version is a larger render-layout job (the CEO ruled out a bespoke
+  justify/hyphenate engine). The `ReadingHyphenator` seam + the gate extend trivially when wanted.
+
+---
+
 ## From Reading Goals + Analytics (2026-06-15 — `plans/2026-06-15/goals-and-analytics.md`)
 
 **Shipped (schema v8):** the auto-derived **Habits** feature was **replaced by a single

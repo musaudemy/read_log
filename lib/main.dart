@@ -8,6 +8,7 @@ import 'app/router.dart';
 import 'core/database/database_open_exception.dart';
 import 'core/di/locator.dart';
 import 'core/notifications/reminder_scheduler.dart';
+import 'core/text/reading_hyphenator.dart';
 import 'core/theme/theme.dart';
 import 'features/backup/data/backup_service.dart';
 import 'features/books/domain/book_repository.dart';
@@ -78,7 +79,26 @@ Future<void> _bootstrap() async {
   // the router) and reschedule from the DB. Isolated from the DB path above.
   WidgetsBinding.instance.addPostFrameCallback((_) {
     _initRemindersInBackground(scheduler, router);
+    // Load the reader hyphenation patterns in the background, in their OWN
+    // try/catch — a pattern-asset hiccup must NEVER reach the DB-recovery path
+    // (same isolation contract as reminders). Until this completes the reader
+    // simply renders plain ragged-right text (the hyphenator stays not-ready).
+    _loadHyphenatorInBackground();
   });
+}
+
+/// Loads the reader hyphenation patterns post-`runApp`, fire-and-forget, in its
+/// own try/catch so a failure degrades silently (the reader renders plain
+/// ragged-right) and never routes to the [DatabaseOpenException] recovery path.
+Future<void> _loadHyphenatorInBackground() async {
+  try {
+    final hyphenator = getIt<ReadingHyphenator>();
+    if (hyphenator is HyphenatorxReadingHyphenator) {
+      await hyphenator.load();
+    }
+  } catch (_) {
+    // Best-effort: hyphenation simply stays off; the reader is fully usable.
+  }
 }
 
 /// Reads the plugin's launch details, swallowing any failure (a plugin hiccup

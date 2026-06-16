@@ -464,8 +464,8 @@ void main() {
   });
 
   testWidgets(
-      'reader-display-2: the Line spacing SegmentedButton selects + persists '
-      '(Loose)', (tester) async {
+      'the Line spacing −/+ stepper steps + persists, and reaches the new '
+      'Compact floor (− disabled there)', (tester) async {
     final cubit = await openPanel(tester);
 
     expect(
@@ -477,14 +477,53 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(find.text('Loose'));
+    // − steps one notch tighter each tap: normal → tight → compact.
+    await tester
+        .tap(find.byKey(const Key('reader_settings_line_spacing_down')));
     await settle(tester);
-
     expect(
       (cubit.state as ReaderLoaded).settings.lineSpacing,
-      ReadingLineSpacing.loose,
+      ReadingLineSpacing.tight,
     );
-    verify(() => settingsStore.saveForBook(7, any())).called(1);
+
+    await tester
+        .tap(find.byKey(const Key('reader_settings_line_spacing_down')));
+    await settle(tester);
+    expect(
+      (cubit.state as ReaderLoaded).settings.lineSpacing,
+      ReadingLineSpacing.compact,
+    );
+
+    // At the tightest step (compact) the − button is disabled (anti-underflow).
+    final downBtn = tester.widget<IconButton>(
+      find.byKey(const Key('reader_settings_line_spacing_down')),
+    );
+    expect(downBtn.onPressed, isNull);
+
+    verify(() => settingsStore.saveForBook(7, any())).called(2);
+
+    unawaited(cubit.close());
+    await settle(tester);
+  });
+
+  testWidgets(
+      'the Line spacing stepper renders all 5 steps as dots (no overflow — a '
+      'Row+Expanded, unlike a 5-segment SegmentedButton)', (tester) async {
+    final cubit = await openPanel(tester);
+
+    // Exactly 5 step dots (one per ReadingLineSpacing) inside the stepper.
+    final dots = find.descendant(
+      of: find.byKey(const Key('reader_settings_line_spacing')),
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is Icon &&
+            (w.icon == Icons.circle || w.icon == Icons.circle_outlined),
+      ),
+    );
+    expect(dots, findsNWidgets(5));
+    // No render overflow (the Expanded dot row flexes — a SegmentedButton of 5
+    // text segments would overflow the narrow panel).
+    expect(tester.takeException(), isNull);
 
     unawaited(cubit.close());
     await settle(tester);

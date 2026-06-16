@@ -1,10 +1,32 @@
 ---
 name: reader-hyphenation-and-line-spacing
-status: ready
+status: done
 created: 2026-06-15
-blocked_on: goals-and-analytics commit (HEAD must advance past 9b9960f)
+implemented: 2026-06-15 (branch feat/reader-hyphenation, off post-goals 4af3570)
 parent: none
 ---
+
+> **DONE (2026-06-15).** Implemented on `feat/reader-hyphenation` (a git worktree off
+> the clean post-goals commit `4af3570`, so the goals session's tree was never
+> touched). **1060 tests green · analyze 0 · format idempotent.** Key as-built
+> deviations from the plan (all sound, recorded for the next maintainer):
+> - **Render-side, not parse-time isolate (Eng H2's permitted alternative).**
+>   Hyphenation runs in a `LayoutBuilder` via `hyphenatorx`'s width-aware `wrap()`
+>   with a bounded LRU — no `Fb2InlineRun` model change, no isolate/asset-loading
+>   complexity. Perf is device-deferred (like AC-PERF).
+> - **Per-PARAGRAPH dominant-script routing** (Cyrillic→ru, else en_us), not
+>   per-word — safe: a minority-script word simply isn't matched by the other
+>   language's patterns, so it's left intact (no mis-hyphenation).
+> - **Only ALL-PLAIN body paragraphs hyphenate** (a styled/cite/epigraph paragraph
+>   renders ragged-right without word-breaking) — TODO-HY3. This is also what keeps
+>   the offset model untouched (no run-split interaction).
+> - **The A/B spike (Task A1) was replaced by an inline probe** (rendered a U+00AD
+>   word to a PNG and eyeballed it): confirmed Flutter 3.35.7 breaks at the soft
+>   hyphen but paints NO glyph → Strategy B (real hyphens) as locked.
+> - **`hyphenatorx` bundles all 72 lang assets (~1.5 MB compressed)**, not just
+>   ru+en_us (the package declares `assets/` wholesale). Acceptable; vendoring to
+>   ~56 KB is TODO-HY2.
+> - Compact line spacing uses the **`−/dots/+` stepper** (Eng M1), not a 5th segment.
 
 # Reader: Hyphenation ("text wrapping") + Compact line spacing
 

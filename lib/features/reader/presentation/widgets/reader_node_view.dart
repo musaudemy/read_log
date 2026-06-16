@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show SelectedContentRange;
 
 import '../../../../core/fb2/fb2_document.dart';
+import '../../../../core/text/reading_hyphenator.dart';
 import '../../../../core/theme/theme.dart';
 import '../reader_selection_tracker.dart';
 
@@ -35,6 +36,7 @@ class Fb2NodeView extends StatelessWidget {
     this.suppressIndent = false,
     this.imageCacheWidth = kReaderImageCacheWidth,
     this.selectionTracker,
+    this.hyphenator = const NoopReadingHyphenator(),
     super.key,
   });
 
@@ -93,6 +95,14 @@ class Fb2NodeView extends StatelessWidget {
   /// The lazy-decode `cacheWidth` cap for inline images (the OOM guard, C7).
   final int imageCacheWidth;
 
+  /// The reader body-hyphenation seam (the "text wrapping" feature). A render-only
+  /// dependency resolved from `getIt` at the reader page and threaded down; it is
+  /// **never** stored in `ReaderState`. Defaults to the no-op (identity) so the
+  /// many node-widget tests that omit it render plain ragged-right unchanged. Only
+  /// a **plain** body paragraph with no overlapping highlight and no active
+  /// selection consults it (see [_ParagraphView]).
+  final ReadingHyphenator hyphenator;
+
   @override
   Widget build(BuildContext context) {
     switch (node) {
@@ -113,6 +123,7 @@ class Fb2NodeView extends StatelessWidget {
               selectionTracker: selectionTracker,
               highlights: highlights,
               palette: palette,
+              hyphenator: hyphenator,
             );
           case Fb2BlockRole.cite:
           case Fb2BlockRole.epigraph:
@@ -840,6 +851,7 @@ class _ParagraphView extends StatelessWidget {
     this.highlights = const [],
     this.suppressIndent = false,
     this.selectionTracker,
+    this.hyphenator = const NoopReadingHyphenator(),
   });
 
   final Fb2Node node;
@@ -853,6 +865,11 @@ class _ParagraphView extends StatelessWidget {
   /// leading.
   final ReadingFontWeight fontWeight;
   final ReadingLineSpacing lineSpacing;
+
+  /// The body-hyphenation seam (the "text wrapping" feature). Consulted ONLY on
+  /// the gated plain/no-highlight/no-selection path (see [build]); the no-op
+  /// default leaves every other call site rendering plain ragged-right.
+  final ReadingHyphenator hyphenator;
 
   /// This node's overlapping highlights (Epic C / C-S3); empty → the
   /// allocation-free no-highlight path.
@@ -872,6 +889,23 @@ class _ParagraphView extends StatelessWidget {
     // An empty paragraph (from <empty-line>) keeps vertical rhythm.
     if (runs.isEmpty) {
       return const SizedBox(height: AppSpacing.lg);
+    }
+
+    // The "text wrapping" gate — offset-safe BY CONSTRUCTION. Hyphenate ONLY a
+    // plain body paragraph that (a) has no active selection capture and (b) has
+    // no overlapping highlight. On exactly that path there is no offset consumer:
+    // no `SelectionListener` registration (C-CRIT-1) and no highlight run-split
+    // (C-S3). So inserting REAL hyphens + line breaks at RENDER time cannot desync
+    // the char-offset model — `.text` / `node.textLength` are never touched, and
+    // the selection/highlight paths below render byte-identically to before. A
+    // styled run, any highlight, or selection mode all fall through to the
+    // unchanged `Text.rich` path.
+    final isPlain = runs.every((r) => r.style == Fb2InlineStyle.plain);
+    final hasHighlight =
+        highlightsForNode(highlights, node.charOffset, node.textLength)
+            .isNotEmpty;
+    if (isPlain && selectionTracker == null && !hasHighlight) {
+      return _buildHyphenated();
     }
 
     // Epic C / C-S3: paint any overlapping highlight as a colored background by
@@ -934,6 +968,55 @@ class _ParagraphView extends StatelessWidget {
         suppressIndent: suppressIndent,
         selectionTracker: selectionTracker,
         textAlign: kBodyTextAlign,
+      ),
+    );
+  }
+
+  /// Renders a **plain** body paragraph ragged-right with real-hyphen word
+  /// breaking (the "text wrapping" feature). A [LayoutBuilder] supplies the
+  /// laid-out column width to the [ReadingHyphenator], which returns a `\n`-broken,
+  /// `-`-hyphenated string fitted to it (or the text unchanged when not ready /
+  /// when it already fits). The string is fitted to `width − indent` so the
+  /// first-line indent never pushes the opening line past the column edge.
+  ///
+  /// The model text (`.text`) is never mutated — hyphenation is render-only, and
+  /// this branch is reached only when no selection/highlight reads node offsets,
+  /// so the char-offset invariants are untouched. There is no `SelectionListener`
+  /// here (selection mode takes the other branch), so a plain [Text.rich] suffices.
+  Widget _buildHyphenated() {
+    final bodyStyle = ReadingTextStyles.resolve(
+      family: family,
+      step: step,
+      role: ReadingTextRole.body,
+      fontWeight: fontWeight,
+      lineSpacing: lineSpacing,
+    ).copyWith(color: colors.readingText);
+    final text = runs.map((r) => r.text).join();
+    final indent = suppressIndent
+        ? 0.0
+        : bodyStyle.fontSize! * ReadingTokens.bodyFirstLineIndentEm;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.md),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wrapped = hyphenator.wrapHyphenated(
+            text,
+            bodyStyle,
+            constraints.maxWidth - indent,
+          );
+          return Text.rich(
+            TextSpan(
+              children: [
+                // The selection-safe first-line indent (a non-textual box —
+                // mirrors the other branch). Suppressed for an opening paragraph.
+                if (!suppressIndent) WidgetSpan(child: SizedBox(width: indent)),
+                TextSpan(text: wrapped, style: bodyStyle),
+              ],
+            ),
+            textAlign: kBodyTextAlign,
+          );
+        },
       ),
     );
   }
