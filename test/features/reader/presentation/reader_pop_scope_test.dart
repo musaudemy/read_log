@@ -139,7 +139,7 @@ void main() {
     final readerCubit = await pumpReaderRoute(tester);
 
     // Dwell-read forward (confirmed) so the exit commits silently.
-    dwellReadTo(readerCubit, 4500); // page 3
+    dwellReadTo(readerCubit, 4500); // page 1
 
     // Drive a REAL system back (Android hardware/gesture back). This pops the
     // route through the framework's pop cycle — NOT via a direct cubit call.
@@ -151,9 +151,9 @@ void main() {
     expect(find.text('open reader'), findsOneWidget);
     expect(find.byType(ReaderScreen), findsNothing);
 
-    // The unchanged engine write ran EXACTLY once (confirmed page 3), and the
+    // The unchanged engine write ran EXACTLY once (confirmed page 1), and the
     // resume bookmark was flushed — NEITHER happens without the PopScope.
-    verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+    verify(() => bookRepo.updateCurrentPage(7, 1, now: any(named: 'now')))
         .called(1);
     verify(() => repo.saveBookmark(7, any())).called(greaterThanOrEqualTo(1));
 
@@ -173,7 +173,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
-    verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+    verify(() => bookRepo.updateCurrentPage(7, 1, now: any(named: 'now')))
         .called(1);
     expect(find.byType(ReaderScreen), findsNothing);
 
@@ -192,7 +192,7 @@ void main() {
         .thenThrow(StateError('disk full'));
 
     final readerCubit = await pumpReaderRoute(tester);
-    dwellReadTo(readerCubit, 4500); // page 3
+    dwellReadTo(readerCubit, 4500); // page 1
 
     // Drive a REAL system back (Android hardware/gesture back).
     final popped = await tester.binding.handlePopRoute();
@@ -214,10 +214,10 @@ void main() {
       (tester) async {
     final readerCubit = await pumpReaderRoute(tester);
 
-    // Dwell-read forward (confirmed page 3) so a REAL exit has progress to
+    // Dwell-read forward (confirmed page 1) so a REAL exit has progress to
     // commit — proving the difference between a drawer-close back and an
     // exit back.
-    dwellReadTo(readerCubit, 4500); // page 3
+    dwellReadTo(readerCubit, 4500); // page 1
 
     // Reveal the controls overlay (it starts hidden) so the ⚙ config button is
     // present, then open the right-side reading-settings panel (the Scaffold's
@@ -253,14 +253,14 @@ void main() {
     );
 
     // SECOND system back: the drawer is gone, so this reaches the PopScope and
-    // runs the normal settle→commit→pop path — confirmed page 3 commits once.
+    // runs the normal settle→commit→pop path — confirmed page 1 commits once.
     final secondPop = await tester.binding.handlePopRoute();
     expect(secondPop, isTrue, reason: 'back handled by the route PopScope');
     await tester.pumpAndSettle();
 
     expect(find.byType(ReaderScreen), findsNothing);
     expect(find.text('open reader'), findsOneWidget);
-    verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+    verify(() => bookRepo.updateCurrentPage(7, 1, now: any(named: 'now')))
         .called(1);
 
     await readerCubit.close();
@@ -273,16 +273,16 @@ void main() {
   // user skim-ahead this session arms it (the positive control).
   // ===========================================================================
   group('TC-NAV-NODIALOG (AC-2E / R-C)', () {
-    // A book seeded with a deep persisted bookmark (page 20) ABOVE confirmed
-    // (page 5) — the exact seed that used to make exitNeedsDialog fire on open.
+    // A book seeded with a deep persisted bookmark (page 13) ABOVE confirmed
+    // (page 3) — the exact seed that used to make exitNeedsDialog fire on open.
     const seededBook = ReaderBook(
       id: 7,
       title: 'The Long Night',
       author: 'Ada Lovelace',
       filePath: 'long.fb2',
       totalChars: 90000,
-      bookmarkOffset: 30000, // page 20
-      confirmedOffset: 7500, // page 5
+      bookmarkOffset: 30000, // page 13
+      confirmedOffset: 7500, // page 3
     );
 
     final bigDoc = Fb2Parser.parseString(fb2MultiPage(pages: 40, sections: 6));
@@ -336,7 +336,7 @@ void main() {
       final cubit = seededCubit();
       await pushCubit(tester, cubit);
 
-      // Do NOT scroll. Restore landed at page 20 (bookmark), confirmed page 5.
+      // Do NOT scroll. Restore landed at page 13 (bookmark), confirmed page 3.
       final popped = await tester.binding.handlePopRoute();
       expect(popped, isTrue);
       await tester.pumpAndSettle();
@@ -347,8 +347,8 @@ void main() {
       // The reader popped.
       expect(find.byType(ReaderScreen), findsNothing);
 
-      // No commit raised progress above confirmed (page 5). If a silent commit
-      // ran at all, it was the confirmed page — never the bookmark page 20.
+      // No commit raised progress above confirmed (page 3). If a silent commit
+      // ran at all, it was the confirmed page — never the bookmark page 13.
       final pages = verify(
         () =>
             bookRepo.updateCurrentPage(7, captureAny(), now: any(named: 'now')),
@@ -356,7 +356,7 @@ void main() {
       for (final p in pages) {
         expect(
           p,
-          lessThanOrEqualTo(5),
+          lessThanOrEqualTo(3),
           reason: 'a bare open→back must not commit the restored bookmark',
         );
       }
@@ -391,11 +391,11 @@ void main() {
       )..open(7);
       await pushCubit(tester, cubit);
 
-      // Dwell-read to page 3 (confirmed), then SKIM ahead to page 10 (peek) —
+      // Dwell-read to page 1 (confirmed), then SKIM ahead to page 6 (peek) —
       // a user scroll this session that raises the bookmark above confirmed.
-      cubit.onScrollOffset(4500); // page 3
+      cubit.onScrollOffset(4500); // page 1
       now.advance(const Duration(milliseconds: 1600)); // confirm
-      cubit.onScrollOffset(15000); // page 10 (skim)
+      cubit.onScrollOffset(15000); // page 6 (skim)
       now.advance(const Duration(milliseconds: 300)); // peek (no confirm)
 
       final popped = await tester.binding.handlePopRoute();
@@ -408,8 +408,8 @@ void main() {
       await tester.tap(find.byKey(const Key('exit_progress_keep')));
       await tester.pumpAndSettle();
 
-      // Keep committed the confirmed page (3), once; the reader popped.
-      verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+      // Keep committed the confirmed page (1), once; the reader popped.
+      verify(() => bookRepo.updateCurrentPage(7, 1, now: any(named: 'now')))
           .called(1);
       expect(find.byType(ReaderScreen), findsNothing);
 

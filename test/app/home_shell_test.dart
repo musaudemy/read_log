@@ -73,6 +73,10 @@ void main() {
     when(
       () => statsRepo.breakdownForPeriod(any(), anchor: any(named: 'anchor')),
     ).thenAnswer((_) async => const <BookPages>[]);
+    when(
+      () =>
+          statsRepo.seriesByBookForPeriod(any(), anchor: any(named: 'anchor')),
+    ).thenAnswer((_) async => const <BookDayPages>[]);
     when(() => statsRepo.currentStreak(any())).thenAnswer((_) async => 0);
     // The reading goal (Stage 3): no goal set → the calendar renders no marks.
     when(() => statsRepo.watchDailyGoal())

@@ -3,7 +3,7 @@
 // The tracker is fully deterministic: every event carries an explicit
 // timestamp (fed via the fake-clock harness), so dwell is exact with no real
 // timer. Positions are char offsets; we map to synthetic pages with
-// SyntheticPages where a TC is phrased in pages (pageSize 1500).
+// SyntheticPages where a TC is phrased in pages (pageSize 2285).
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -188,7 +188,7 @@ void main() {
 
   group('ReadingTracker finished-at-tail (TC-R7-TRACK-007)', () {
     test('TC-R7-TRACK-007: confirmed reaching totalChars reports finished', () {
-      const totalChars = 3000; // 2 synthetic pages (pageSize 1500).
+      const totalChars = 3000; // 2 synthetic pages (pageSize 2285).
       final tracker = ReadingTracker();
       // Dwell-read to the exact end of the book (offset == totalChars).
       feedEvents(tracker, [

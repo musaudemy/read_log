@@ -1,5 +1,8 @@
 part of 'statistics_cubit.dart';
 
+// `StackedBucket` (the Week view's per-book stacked rows) is imported by the
+// cubit library from `../../domain/stacked_bucket.dart`.
+
 /// State for [StatisticsCubit]. Sealed so the screen can exhaustively switch.
 /// All variants are [Equatable] (AC-NF3) so an identical re-query (same
 /// numbers) does not rebuild the charts.
@@ -43,8 +46,10 @@ final class StatisticsLoaded extends StatisticsState {
     required this.breakdown,
     required this.streak,
     this.anchor,
+    this.today,
     this.monthGrid = const [],
     this.weekRows = const [],
+    this.weekStacks = const [],
     this.monthRows = const [],
     this.metByDate,
     this.canGoNext = false,
@@ -57,6 +62,12 @@ final class StatisticsLoaded extends StatisticsState {
   /// `prev()`/`next()`). All windows for this app end on the anchor's month.
   final DateTime? anchor;
 
+  /// The civil day "today" currently resolves to (re-derived on a midnight
+  /// rollover). Threaded to the Day calendar so it can mark today distinctly and
+  /// blank out future days (no `0` ahead of today). `null` only in legacy/test
+  /// states that don't set it.
+  final DateTime? today;
+
   /// Per-day pages, **zero-filled** across every civil day in the window's
   /// range (ascending) — the legacy chart's bars (AC-10). Retained in Stage 2a.
   final List<DayPages> series;
@@ -68,6 +79,11 @@ final class StatisticsLoaded extends StatisticsState {
   /// Whole-week buckets for the Week view (chronological). Each row carries its
   /// Mon–Sun span + total pages. Empty until populated.
   final List<PeriodBucket> weekRows;
+
+  /// Per-book **stacked** week buckets for the Week view (chronological) — each
+  /// week's bar split into one colored segment per book by pages read (owner
+  /// request 2026-06-16). Empty until populated.
+  final List<StackedBucket> weekStacks;
 
   /// Calendar-month buckets for the Month view (chronological, 12 of them for a
   /// full window). Each row carries its month span + total pages. Empty until
@@ -103,9 +119,11 @@ final class StatisticsLoaded extends StatisticsState {
   List<Object?> get props => [
         period,
         anchor,
+        today,
         series,
         monthGrid,
         weekRows,
+        weekStacks,
         monthRows,
         total,
         breakdown,

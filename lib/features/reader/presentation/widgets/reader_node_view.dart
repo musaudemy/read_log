@@ -972,17 +972,19 @@ class _ParagraphView extends StatelessWidget {
     );
   }
 
-  /// Renders a **plain** body paragraph ragged-right with real-hyphen word
-  /// breaking (the "text wrapping" feature). A [LayoutBuilder] supplies the
-  /// laid-out column width to the [ReadingHyphenator], which returns a `\n`-broken,
-  /// `-`-hyphenated string fitted to it (or the text unchanged when not ready /
-  /// when it already fits). The string is fitted to `width − indent` so the
-  /// first-line indent never pushes the opening line past the column edge.
+  /// Renders a **plain** body paragraph **justified** with soft-hyphen word
+  /// breaking (the "text wrapping" feature). The paragraph text is run through the
+  /// [ReadingHyphenator], which injects invisible `U+00AD` soft hyphens at valid
+  /// break points (or returns the text unchanged when not ready / too short);
+  /// Flutter's own layout engine then breaks at those points and **justifies** each
+  /// line edge-to-edge (no [LayoutBuilder], no custom width wrap — Flutter fills the
+  /// column accurately and far more cheaply than a per-syllable measurement pass).
   ///
-  /// The model text (`.text`) is never mutated — hyphenation is render-only, and
-  /// this branch is reached only when no selection/highlight reads node offsets,
-  /// so the char-offset invariants are untouched. There is no `SelectionListener`
-  /// here (selection mode takes the other branch), so a plain [Text.rich] suffices.
+  /// The model text (`.text`) is never mutated — the soft hyphens live only on this
+  /// render branch, which is reached only when no selection/highlight reads node
+  /// offsets (the gate in [build]), so the char-offset invariants are untouched and
+  /// the invisible `U+00AD` never reaches a `SelectionArea` copy (selection mode
+  /// takes the other branch). A plain [Text.rich] suffices.
   Widget _buildHyphenated() {
     final bodyStyle = ReadingTextStyles.resolve(
       family: family,
@@ -991,32 +993,23 @@ class _ParagraphView extends StatelessWidget {
       fontWeight: fontWeight,
       lineSpacing: lineSpacing,
     ).copyWith(color: colors.readingText);
-    final text = runs.map((r) => r.text).join();
+    final text = hyphenator.hyphenate(runs.map((r) => r.text).join());
     final indent = suppressIndent
         ? 0.0
         : bodyStyle.fontSize! * ReadingTokens.bodyFirstLineIndentEm;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.md),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final wrapped = hyphenator.wrapHyphenated(
-            text,
-            bodyStyle,
-            constraints.maxWidth - indent,
-          );
-          return Text.rich(
-            TextSpan(
-              children: [
-                // The selection-safe first-line indent (a non-textual box —
-                // mirrors the other branch). Suppressed for an opening paragraph.
-                if (!suppressIndent) WidgetSpan(child: SizedBox(width: indent)),
-                TextSpan(text: wrapped, style: bodyStyle),
-              ],
-            ),
-            textAlign: kBodyTextAlign,
-          );
-        },
+      child: Text.rich(
+        TextSpan(
+          children: [
+            // The selection-safe first-line indent (a non-textual box — mirrors
+            // the other branch). Suppressed for an opening paragraph.
+            if (!suppressIndent) WidgetSpan(child: SizedBox(width: indent)),
+            TextSpan(text: text, style: bodyStyle),
+          ],
+        ),
+        textAlign: kBodyTextAlign,
       ),
     );
   }

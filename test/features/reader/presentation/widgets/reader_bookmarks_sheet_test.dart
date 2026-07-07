@@ -172,9 +172,9 @@ void main() {
 
     expect(find.text('the quick brown'), findsOneWidget);
     expect(find.text('lazy dog'), findsOneWidget);
-    // The subtitle shows the 1-based page (offset 1500 → page 2; 6000 → page 5).
-    expect(find.text('Page 2'), findsOneWidget);
-    expect(find.text('Page 5'), findsOneWidget);
+    // The subtitle shows the 1-based page (offset 1500 → page 1; 6000 → page 3).
+    expect(find.text('Page 1'), findsOneWidget);
+    expect(find.text('Page 3'), findsOneWidget);
     // No highlights pushed → the Highlights header is omitted (C-S4: shown only
     // when there ARE highlights — no lone empty block under a populated list).
     expect(find.text('Highlights'), findsNothing);
@@ -211,7 +211,7 @@ void main() {
     await pumpHost(tester, cubit);
     bookmarksCtrl.add(const []);
     await tester.pump();
-    // Scroll so the current offset maps to page 3 (offset 3000 / 1500).
+    // Scroll so the current offset maps to page 2 (offset 3000 / 2285).
     cubit.onScrollOffset(3000);
     await tester.pump();
 
@@ -219,7 +219,7 @@ void main() {
     await tester.tap(find.byKey(const Key('bookmark_create')));
     await tester.pump();
 
-    verify(() => bookmarksRepo.addBookmark(7, 3000, 'Page 3', any())).called(1);
+    verify(() => bookmarksRepo.addBookmark(7, 3000, 'Page 2', any())).called(1);
     // The sheet stays open (so the new bookmark can appear in the list).
     expect(find.byKey(const Key('bookmark_create')), findsOneWidget);
     await cubit.close();

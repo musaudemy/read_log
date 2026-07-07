@@ -1,49 +1,54 @@
 import 'dart:collection';
 
-import 'package:flutter/widgets.dart';
 import 'package:hyphenatorx/hyphenatorx.dart';
 
 /// The reader body-hyphenation seam (the "text wrapping" feature).
 ///
-/// **Why this exists / the core constraint.** The reader renders body paragraphs
-/// **ragged-right** (no full-justify), and to break a long word cleanly it inserts
-/// a **real `-`** at the chosen break point. A naive soft hyphen (`U+00AD`) does
-/// NOT work on Android: an empirical probe (and flutter/flutter#18443, still open)
-/// confirmed Flutter breaks at the soft hyphen but paints **no hyphen glyph**. So
-/// width-aware breaking with a real hyphen is required — exactly what
-/// `hyphenatorx`'s `wrap()` produces (the `\n`-broken, `-`-hyphenated string fitted
-/// to a given width).
+/// **What it does / the core idea.** The reader renders body paragraphs
+/// **justified**, and to let Flutter break long words cleanly it injects an
+/// invisible **soft hyphen** (`U+00AD`) at each valid hyphenation point. Flutter's
+/// own line breaker then breaks at those points (rendering a real hyphen glyph at
+/// the break) and **justifies** each line edge-to-edge — so the column fills with
+/// no ragged right gap and no whitespace "rivers" (rivers come from justify
+/// *without* break points; hyphenation supplies them).
+///
+/// **Why injection, not a custom wrap.** An earlier version pre-wrapped each
+/// paragraph with `hyphenatorx`'s width-aware `wrap()` (real `-` + hard `\n`)
+/// inside a `LayoutBuilder`. That measured every syllable with a `TextPainter`
+/// **synchronously during layout** for every visible paragraph (the first-open
+/// freeze / "junk") and filled lines worse than Flutter's own engine (the right
+/// gap). Soft-hyphen injection is pure pattern work — **no `TextPainter`, no
+/// width input** — so it is cheap, width-independent (cacheable per `(lang,text)`),
+/// and hands all line-breaking + justification back to Flutter.
 ///
 /// **Lifecycle.** An app-singleton, registered in `get_it` and loaded once at
-/// startup (post-`runApp`, init-isolated like `armReminders`). It is injected as a
+/// startup (post-`runApp`, init-isolated like `armReminders`). Injected as a
 /// **render-only** dependency into the node view — NEVER stored in `ReaderState`
-/// (it is a stateful cache holder, not value-comparable; putting it in an
-/// `Equatable` state would break equality or lie in `props`).
+/// (it is a stateful cache holder, not value-comparable).
 ///
-/// **Always safe to call.** Until the language patterns finish loading, and
-/// whenever hyphenation does not apply (text too short, a non-finite width, or an
-/// internal error), [wrapHyphenated] returns its input **unchanged** — the reader
-/// degrades to plain ragged-right text, never blocking a frame and never crashing.
+/// **Always safe to call.** Until the patterns finish loading, and whenever
+/// hyphenation does not apply (text too short, or an internal error), [hyphenate]
+/// returns its input **unchanged** — the reader degrades to plain justified text,
+/// never blocking a frame and never crashing.
 abstract class ReadingHyphenator {
   /// Whether the language patterns are loaded. Callers may use this to skip work,
-  /// but [wrapHyphenated] is always safe to call regardless.
+  /// but [hyphenate] is always safe to call regardless.
   bool get isReady;
 
-  /// Returns [text] re-wrapped to [maxWidth] with real hyphens + hard line breaks,
-  /// using the patterns for the text's dominant script (Cyrillic → `ru`, otherwise
-  /// `en_us`), measured with [style].
+  /// Returns [text] with invisible soft hyphens (`U+00AD`) inserted at every valid
+  /// break point, using the patterns for the text's dominant script (Cyrillic →
+  /// `ru`, otherwise `en_us`).
   ///
-  /// Returns [text] **unchanged** when not [isReady], when [maxWidth] is not finite
-  /// or not positive, when the text is too short to be worth hyphenating, or on any
-  /// internal error. Results are memoised in a bounded cache keyed by
-  /// `(language, fontSize, rounded width, text)` so a lazy-list re-scroll over the
-  /// same paragraph at the same width is allocation-cheap (the AC-PERF path).
-  String wrapHyphenated(String text, TextStyle style, double maxWidth);
+  /// Returns [text] **unchanged** when not [isReady], when the text is too short to
+  /// be worth hyphenating, or on any internal error. Results are memoised in a
+  /// bounded cache keyed by `(language, text)` — width-independent, so a re-scroll
+  /// or a font/margin change reuses the same cached string (the AC-PERF path).
+  String hyphenate(String text);
 }
 
 /// The no-op hyphenator: identity. The test/degrade default and the value the
 /// reader uses until the real patterns finish loading (so the first frames render
-/// plain ragged-right, never blocked on an async asset load).
+/// plain justified text, never blocked on an async asset load).
 class NoopReadingHyphenator implements ReadingHyphenator {
   const NoopReadingHyphenator();
 
@@ -51,7 +56,7 @@ class NoopReadingHyphenator implements ReadingHyphenator {
   bool get isReady => false;
 
   @override
-  String wrapHyphenated(String text, TextStyle style, double maxWidth) => text;
+  String hyphenate(String text) => text;
 }
 
 /// The real [ReadingHyphenator], backed by `hyphenatorx`.
@@ -60,27 +65,29 @@ class NoopReadingHyphenator implements ReadingHyphenator {
 /// paragraph to one of them by **dominant script** (a paragraph-level choice — a
 /// minority-script word simply isn't matched by the other language's patterns, so
 /// it is left intact rather than mis-hyphenated; mixed-language books are safe).
-/// `hyphenatorx`'s own `minWordLength`/`minLetterCount` (5/3) skip short words.
+/// `hyphenatorx`'s own `minWordLength`/`minLetterCount` (5/3) skip short words, and
+/// its default insertion `symbol` is the soft hyphen `U+00AD`.
 class HyphenatorxReadingHyphenator implements ReadingHyphenator {
-  HyphenatorxReadingHyphenator({int maxCacheEntries = 512})
+  HyphenatorxReadingHyphenator({int maxCacheEntries = 1024})
       : _maxCacheEntries = maxCacheEntries;
 
   Hyphenator? _ru;
   Hyphenator? _en;
 
-  /// The bounded LRU of wrapped results (insertion-ordered; a hit promotes the key
-  /// to most-recent; the oldest is evicted past [_maxCacheEntries]).
+  /// The bounded LRU of soft-hyphenated paragraphs (insertion-ordered; a hit
+  /// promotes the key to most-recent; the oldest is evicted past
+  /// [_maxCacheEntries]). Keyed by `lang|text` — width-independent.
   final LinkedHashMap<String, String> _cache = LinkedHashMap<String, String>();
   final int _maxCacheEntries;
 
-  /// Paragraphs shorter than this are never hyphenated (not worth a `wrap()`).
+  /// Paragraphs shorter than this are never hyphenated (not worth the work).
   static const int _minTextLength = 12;
 
   @override
   bool get isReady => _ru != null && _en != null;
 
   /// Loads both language patterns. Safe to call once at startup; on failure the
-  /// hyphenator stays not-ready and [wrapHyphenated] degrades to identity.
+  /// hyphenator stays not-ready and [hyphenate] degrades to identity.
   Future<void> load() async {
     final ru = await Hyphenator.loadAsyncByAbbr('ru');
     final en = await Hyphenator.loadAsyncByAbbr('en_us');
@@ -89,17 +96,14 @@ class HyphenatorxReadingHyphenator implements ReadingHyphenator {
   }
 
   @override
-  String wrapHyphenated(String text, TextStyle style, double maxWidth) {
-    if (!isReady ||
-        !maxWidth.isFinite ||
-        maxWidth <= 0 ||
-        text.length < _minTextLength) {
+  String hyphenate(String text) {
+    if (!isReady || text.length < _minTextLength) {
       return text;
     }
 
     final hyphenator = _pickByScript(text);
     final langTag = identical(hyphenator, _ru) ? 'ru' : 'en';
-    final key = '$langTag|${style.fontSize}|${maxWidth.round()}|$text';
+    final key = '$langTag|$text';
 
     final cached = _cache.remove(key);
     if (cached != null) {
@@ -107,19 +111,20 @@ class HyphenatorxReadingHyphenator implements ReadingHyphenator {
       return cached;
     }
 
-    String wrapped;
+    String hyphenated;
     try {
-      wrapped = hyphenator.wrap(Text(text), style, maxWidth).textStr;
+      // `hyphenateText` inserts the soft-hyphen `symbol` (U+00AD by default) at
+      // each break point — pure pattern work, no TextPainter / width.
+      hyphenated = hyphenator.hyphenateText(text);
     } catch (_) {
-      // Any measurement/wrap failure degrades to the original text.
-      wrapped = text;
+      hyphenated = text;
     }
 
-    _cache[key] = wrapped;
+    _cache[key] = hyphenated;
     if (_cache.length > _maxCacheEntries) {
       _cache.remove(_cache.keys.first); // evict the oldest
     }
-    return wrapped;
+    return hyphenated;
   }
 
   /// Picks the `ru` patterns when the text is Cyrillic-dominant, else `en_us`.

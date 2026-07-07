@@ -65,15 +65,15 @@ void main() {
     });
   });
 
-  group('forPeriod — Month = rolling 12-month window', () {
-    test('TC-G-FORPERIOD-MONTH 06-15 -> 2025-07-01 .. 2026-06-30', () {
+  group('forPeriod — Month = the anchor calendar year', () {
+    test('TC-G-FORPERIOD-MONTH 06-15 -> 2026-01-01 .. 2026-12-31', () {
       final r = DateRange.forPeriod(Period.month, anchor: d(2026, 6, 15));
-      expectCivil(r.start, d(2025, 7, 1));
-      expectCivil(r.endInclusive, d(2026, 6, 30));
-      // 12 calendar months ending the anchor's month.
+      expectCivil(r.start, d(2026, 1, 1));
+      expectCivil(r.endInclusive, d(2026, 12, 31));
+      // The 12 calendar months Jan…Dec of the anchor's year.
       expect(DateRange.monthsIn(r).length, 12);
     });
-    test('Month window ending December stays in-year on the high end', () {
+    test('any month in a year yields that whole calendar year', () {
       final r = DateRange.forPeriod(Period.month, anchor: d(2026, 12, 20));
       expectCivil(r.start, d(2026, 1, 1));
       expectCivil(r.endInclusive, d(2026, 12, 31));
@@ -288,10 +288,10 @@ void main() {
       final flatTotal = series.fold<int>(0, (a, p) => a + p.pages);
 
       final buckets = DateRange.monthsIn(span);
-      expect(buckets.length, 12, reason: 'rolling 12-month window');
-      // Ascending, ending the anchor's month (June 2026).
-      expectCivil(buckets.first.start, d(2025, 7, 1));
-      expectCivil(buckets.last.endInclusive, d(2026, 6, 30));
+      expect(buckets.length, 12, reason: 'calendar year (12 months)');
+      // Ascending, Jan → Dec of the anchor's year (2026).
+      expectCivil(buckets.first.start, d(2026, 1, 1));
+      expectCivil(buckets.last.endInclusive, d(2026, 12, 31));
 
       // Every day in exactly one month bucket.
       final covered = <String>{};

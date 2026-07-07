@@ -276,7 +276,7 @@ class _ShelfSelector extends StatelessWidget {
   }
 }
 
-/// The 2-column (wide: 3) cover-card grid (design-spec A.2 metrics).
+/// The 3-column cover-card grid (denser tiles — 2026-06-16 owner request).
 class _CoverGrid extends StatelessWidget {
   const _CoverGrid({
     required this.books,
@@ -298,11 +298,15 @@ class _CoverGrid extends StatelessWidget {
         // Clear the extended FAB at the bottom.
         AppSpacing.xxl * 2,
       ),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 180,
-        crossAxisSpacing: AppSpacing.lg,
+      // Exactly 3 tiles per row (a fixed count, not a max-extent — so a wider
+      // phone never spills to 4). The denser tiles drop the author line; the
+      // aspect ratio is tuned so the 2:3 cover keeps its shape at the narrower
+      // width with the 2-line title beneath.
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        crossAxisSpacing: AppSpacing.md,
         mainAxisSpacing: AppSpacing.lg,
-        childAspectRatio: 0.52,
+        childAspectRatio: 0.50,
       ),
       itemCount: books.length,
       itemBuilder: (context, index) {

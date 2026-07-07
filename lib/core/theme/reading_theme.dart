@@ -81,18 +81,18 @@ enum ReadingLineSpacing {
 /// The body paragraph text alignment — the **single, one-line-flippable** body
 /// alignment knob (fb2-rich-formatting Round 2 / AC-F1 / AC-F1b).
 ///
-/// Now **[TextAlign.start] (ragged-right)** — the "text wrapping" feature.
-/// Full-justify opened "rivers" of whitespace on a narrow Cyrillic column
-/// (Flutter has no native hyphenation, and an empirical probe confirmed it paints
-/// **no** glyph at a `U+00AD` soft break on Android — flutter/flutter#18443). So
-/// the body now reads ragged-right (no rivers) and a plain paragraph additionally
-/// breaks long words with a **real** hyphen via the width-aware
-/// `ReadingHyphenator` seam (see `_ParagraphView`). Flipping this one line back to
-/// `justify` would reintroduce the rivers.
+/// **[TextAlign.justify] — paired with soft-hyphen injection** (the "text
+/// wrapping" feature). A plain body paragraph is run through the
+/// [ReadingHyphenator] seam, which inserts invisible `U+00AD` soft hyphens at
+/// valid break points (see `_ParagraphView`); Flutter then breaks long words at
+/// those points and justifies each line **edge-to-edge**. Justify *with*
+/// hyphenation fills the column with no ragged right gap and no whitespace
+/// "rivers" — the rivers only appeared with justify and NO break points (no
+/// hyphenation), which is the state this pairing fixes.
 ///
 /// Applied ONLY to the `body` role (the structural roles — cite/epigraph/author/
 /// subtitle/scene-break/heading/verse — keep their own deliberate alignment).
-const TextAlign kBodyTextAlign = TextAlign.start;
+const TextAlign kBodyTextAlign = TextAlign.justify;
 
 /// The role a resolved reading [TextStyle] plays in the canvas (design-spec
 /// C.3 + fb2-rich-formatting Round 1). Each role derives its size/weight/style

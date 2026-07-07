@@ -5,11 +5,11 @@ import '../../../../core/utils/date_range.dart';
 import 'bucket_total_row.dart';
 import 'period_labels.dart';
 
-/// The **Month** view's body: the rolling 12-month window as month buckets
-/// ([PeriodBucket]s), one row per month — its label (e.g. `Jun 2026`) + total
-/// pages + a proportional bar (AC-G6). Rows are chronological (the 12 buckets
-/// the cubit's `monthRows` produces, oldest → newest). A zero-total month still
-/// renders a row.
+/// The **Month** view's body: the anchor's **calendar year** as month buckets
+/// ([PeriodBucket]s), one row per month Jan → Dec — its month name (e.g. `June`)
+/// + total pages + a proportional bar (AC-G6). Rows are chronological (the 12
+/// buckets the cubit's `monthRows` produces, January → December). A zero-total
+/// month still renders a row, so the year always reads Jan → Dec.
 ///
 /// Pure presentation: it reads the cubit-produced [months]; bar widths scale by
 /// the window's busiest month.

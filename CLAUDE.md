@@ -127,7 +127,7 @@ lib/
     fb2/                          # PURE FB2 engine (no Flutter/Drift) — sp-r2
       fb2_parser.dart             #   XML → Fb2Document (nodes, TOC tree, binaries, totalChars); typed Fb2ParseException
       fb2_document.dart           #   plain isolate-transferable nodes/metadata/TOC value types
-      synthetic_pages.dart        #   the ONE offset↔page mapping (pageSize 1500; finished-at-tail rule)
+      synthetic_pages.dart        #   the ONE offset↔page mapping (pageSize 2285; finished-at-tail rule)
       fb2_metadata.dart           #   <title-info> extraction + missing-field reporting
     reader/reading_tracker.dart   # PURE dwell/monotonic tracker (confirmed vs bookmark) — sp-r7, fake-clock testable
     notifications/                # ReminderScheduler seam (shared infra)
@@ -135,11 +135,13 @@ lib/
       reminder_book.dart          #   minimal ReminderBook value type (keeps core/notifications book-agnostic)
     progress/                     # ProgressEngine (PURE): pagesReadForDay (the clamp) + recomputeBook (the one walk) + ReadingEntry
     text/                         # ReadingHyphenator seam (reader "text wrapping"): hyphenatorx-backed ru+en_us
-                                  #   real-hyphen width-wrap + NoopReadingHyphenator; loaded post-runApp (init-isolated)
+                                  #   SOFT-hyphen (U+00AD) injection + NoopReadingHyphenator; Flutter breaks/justifies at
+                                  #   the soft hyphens (cheap, no per-frame TextPainter); loaded post-runApp (init-isolated)
     utils/                        # DateRange/Period (+ navigable windows: monthGridDays/weeksIn/monthsIn + pure folds),
                                   #   date_x (civilDate), Result, failures, id_generator (uuid seam), zero_fill, hhmm  ← shared
     theme/                        # M3 tokens, light/dark ThemeData, typography, spacing, reading_theme (reader palettes/fonts;
-                                  #   body is ragged-right `kBodyTextAlign` + 5-step line spacing incl. `compact` 1.05×)
+                                  #   body is JUSTIFIED `kBodyTextAlign` (paired w/ soft-hyphen injection) + 5-step line
+                                  #   spacing incl. `compact` 1.05×)
     widgets/                      # StatTile, EmptyState, AppTextField, ProgressBar, StreakChip, confirmDestructive()
     backup/                       # backup v3 (pure): snapshot.dart (generic per-table dump + reminder denylist),
                                   #   backup_archive.dart (zip read/write + zip-slip sanitize)
@@ -317,7 +319,7 @@ math (the AC-NF5 single-clamp/single-recompute invariant still holds).
 
 ### Reading → synthetic page → `updateCurrentPage`
 A "page" for reflowable FB2 is **synthetic**: a content-stable unit of
-`SyntheticPages.pageSize` (= 1500) chars. `totalPages = ceil(totalChars / pageSize)`;
+`SyntheticPages.pageSize` (= 2285) chars. `totalPages = ceil(totalChars / pageSize)`;
 `pageForOffset = floor(offset / pageSize)` (clamped to the last page). Positions are
 stored as **char offsets** (device-independent — retuning `pageSize` never invalidates
 a saved position). The FB2 parses **in a background isolate** (`compute`, with a

@@ -295,7 +295,7 @@ void main() {
       'pops (C-2 guard intact)', (tester) async {
     final cubit = await pushReader(tester);
 
-    // Dwell-read to page 3 so there is confirmed progress to commit.
+    // Dwell-read to page 1 so there is confirmed progress to commit.
     cubit.onScrollOffset(4500);
     now.advance(const Duration(milliseconds: 1600));
 
@@ -315,7 +315,7 @@ void main() {
     expect(await tester.binding.handlePopRoute(), isTrue);
     await pumpUntilGone(tester, find.byType(ReaderScreen));
 
-    verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+    verify(() => bookRepo.updateCurrentPage(7, 1, now: any(named: 'now')))
         .called(1);
     verify(() => repo.saveBookmark(7, any())).called(greaterThanOrEqualTo(1));
     expect(find.byType(ReaderScreen), findsNothing);

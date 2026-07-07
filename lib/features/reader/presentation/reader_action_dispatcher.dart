@@ -44,17 +44,19 @@ class ReaderActionDispatcher {
   /// line stays visible for continuity. The single home of the fraction (no
   /// duplicated scroll math — AC-NF / TC-A-DISP-003).
   ///
-  /// This is the prior near-full-page fraction (0.9) **reduced by 30%** (owner
-  /// request — the volume/tap scroll felt ~30% too fast): `0.9 * 0.7 = 0.63`. A
-  /// gentler step that overlaps more between scrolls. Kept as a derived constant
-  /// so the 30% reduction (and its baseline) stays self-documenting.
+  /// This is the prior near-full-page fraction (0.9) **reduced by 45%** (owner
+  /// request — the volume/tap scroll was slowed once to 0.63 and then asked to go
+  /// "a bit more"): `0.9 * 0.55 ≈ 0.495`, just under half a viewport. A gentle step
+  /// that overlaps generously between scrolls. Kept as a derived constant so the
+  /// reduction (and its baseline) stays self-documenting.
   static const double scrollFraction = _baseScrollFraction * _scrollSpeedFactor;
 
   /// The original near-full-page scroll magnitude before the owner's slow-down.
   static const double _baseScrollFraction = 0.9;
 
-  /// The owner's 30% reduction applied to [_baseScrollFraction] (1.0 − 0.30).
-  static const double _scrollSpeedFactor = 0.70;
+  /// The owner's reduction applied to [_baseScrollFraction] (1.0 − 0.45). Slowed
+  /// from the first pass (0.70) on a follow-up "a bit more" request (2026-06-16).
+  static const double _scrollSpeedFactor = 0.55;
 
   /// Runs [action]'s single effect. [ReaderAction.none] is a guaranteed no-op
   /// (an unmapped cell does nothing — never a hidden default). This is the ONLY

@@ -7,6 +7,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:read_log/core/fb2/synthetic_pages.dart';
+
 const String fb2Ns = 'http://www.gribuser.ru/xml/fictionbook/2.0';
 const String xlinkNs = 'http://www.w3.org/1999/xlink';
 
@@ -72,9 +74,10 @@ String titleInfo({
 final DateTime anchorToday = DateTime(2026, 6, 5, 9);
 
 /// The synthetic-page char unit (mirrors `SyntheticPages.pageSize`) — surfaced
-/// here so fixture builders can size a body to an exact number of pages without
-/// importing the engine (test-specs §1.6 PAGE_SIZE).
-const int fb2PageSize = 1500;
+/// here so fixture builders can size a body to an exact number of pages.
+/// References the engine directly so a pageSize tune (1500 → 2285) flows through
+/// every fixture without re-hardcoding (test-specs §1.6 PAGE_SIZE).
+const int fb2PageSize = SyntheticPages.pageSize;
 
 // ---------------------------------------------------------------------------
 // Multi-page / multi-section reader fixture — sized to span N synthetic pages

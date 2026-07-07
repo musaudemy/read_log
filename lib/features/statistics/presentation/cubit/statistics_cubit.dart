@@ -9,6 +9,7 @@ import '../../../../core/utils/date_x.dart';
 import '../../../../core/utils/zero_fill.dart';
 import '../../domain/goal.dart';
 import '../../domain/goal_engine.dart';
+import '../../domain/stacked_bucket.dart';
 import '../../domain/statistics_repository.dart';
 import 'today_total_cubit.dart';
 
@@ -198,6 +199,7 @@ class StatisticsCubit extends Cubit<StatisticsState>
         _repository.totalForPeriod(period, anchor: anchor),
         _repository.seriesForPeriod(period, anchor: anchor),
         _repository.breakdownForPeriod(period, anchor: anchor),
+        _repository.seriesByBookForPeriod(period, anchor: anchor),
       ]);
       // Discard if the period/anchor/subscription moved on while we awaited.
       if (generation != _generation || isClosed) return;
@@ -209,6 +211,7 @@ class StatisticsCubit extends Cubit<StatisticsState>
           results[0] as int,
           series,
           results[2] as List<BookPages>,
+          results[3] as List<BookDayPages>,
         ),
       );
     } catch (_) {
@@ -227,18 +230,26 @@ class StatisticsCubit extends Cubit<StatisticsState>
     int total,
     List<DayPages> series,
     List<BookPages> breakdown,
+    List<BookDayPages> bookSeries,
   ) {
     // Map the domain DayPages back to the framework-free DatePoint the fold
     // helpers operate on (one allocation; ≤365 rows).
     final points = [for (final d in series) DatePoint(d.date, d.pages)];
     final span = DateRange.forPeriod(period, anchor: anchor);
+    // A stable color rank per book = its index in the descending per-book
+    // breakdown, so the same book is the same color in every week bar + legend.
+    final colorIndexByBook = <int, int>{
+      for (var i = 0; i < breakdown.length; i++) breakdown[i].bookId: i,
+    };
     return StatisticsLoaded(
       period: period,
       anchor: anchor,
       total: total,
       series: series,
+      today: _today,
       monthGrid: DateRange.monthGridDays(anchor),
       weekRows: foldByWeek(points, span),
+      weekStacks: foldStacksByWeek(bookSeries, span, colorIndexByBook),
       monthRows: foldByMonth(points, span),
       breakdown: breakdown,
       streak: _streak,

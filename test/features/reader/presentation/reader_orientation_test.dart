@@ -289,7 +289,7 @@ void main() {
     // progress silently (bookmark == confirmed → no Save/Keep dialog).
     await cubit.setOrientation(ReaderOrientation.landscape);
     await tester.pump();
-    cubit.onScrollOffset(4500); // page 3
+    cubit.onScrollOffset(4500); // page 1
     clock.advance(const Duration(milliseconds: 1600)); // confirm
 
     timeline.clear();
@@ -303,7 +303,7 @@ void main() {
     expect(find.byType(ReaderScreen), findsNothing);
     expect(find.text('open reader'), findsOneWidget);
     // C-2: confirmed progress committed exactly once (the commit sentinel).
-    verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+    verify(() => bookRepo.updateCurrentPage(7, 1, now: any(named: 'now')))
         .called(1);
 
     final commitIndex = timeline.indexOf(const ['__COMMIT__']);

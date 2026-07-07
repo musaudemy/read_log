@@ -51,11 +51,12 @@ void main() {
       );
     });
 
-    test('Month labels the rolling 12-month window', () {
-      // kMonthWindowMonths (12) ending June 2026 → Jul 2025 .. Jun 2026.
+    test('Month labels the calendar year', () {
+      // The Month view is one whole calendar year, so the header is just the
+      // anchor's year (the per-month rows carry the month names).
       expect(
         PeriodLabels.windowLabel(Period.month, DateTime(2026, 6, 15)),
-        'Jul 2025 – Jun 2026',
+        '2026',
       );
     });
   });

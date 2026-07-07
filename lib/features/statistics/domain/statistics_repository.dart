@@ -36,6 +36,24 @@ class BookPages extends Equatable {
   List<Object?> get props => [bookId, title, pages];
 }
 
+/// Pages read by one book on one civil day — the per-book-per-day rows the
+/// Week view folds into stacked bars (owner request 2026-06-16). Carries the
+/// book [title] for the legend / accessibility. [Equatable] so an identical
+/// series compares equal.
+class BookDayPages extends Equatable {
+  const BookDayPages(this.bookId, this.title, this.date, this.pages);
+
+  final int bookId;
+  final String title;
+
+  /// Civil date (local midnight).
+  final DateTime date;
+  final int pages;
+
+  @override
+  List<Object?> get props => [bookId, title, date, pages];
+}
+
 /// One civil day's reading total and its goal-achievement flag, for the
 /// statistics calendar's per-cell marks (schema v8 — goals-and-analytics).
 ///
@@ -90,6 +108,14 @@ abstract interface class StatisticsRepository {
   /// Per-book breakdown for [period] anchored at [anchor], descending by pages,
   /// resolving each book's title (AC-11).
   Future<List<BookPages>> breakdownForPeriod(
+    Period period, {
+    required DateTime anchor,
+  });
+
+  /// Per-book-per-day reading for [period] anchored at [anchor] — the rows the
+  /// Week view folds into per-week **stacked** bars. Only `(book, day)` pairs
+  /// with reading appear (NOT zero-filled); each carries the book's title.
+  Future<List<BookDayPages>> seriesByBookForPeriod(
     Period period, {
     required DateTime anchor,
   });

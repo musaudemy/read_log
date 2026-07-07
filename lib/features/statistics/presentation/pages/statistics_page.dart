@@ -177,9 +177,11 @@ class _PeriodBody extends StatelessWidget {
           // owns the `GoalEngine.isMet` + today-neutral derivation; the widget
           // does NO business math). `null` ⇒ no goal set → counts only, no marks.
           metByDate: state.metByDate,
+          // "Today" (marked distinctly; future days render blank, no `0`).
+          today: state.today ?? anchor,
         );
       case Period.week:
-        return WeeklyTotalsView(weeks: state.weekRows);
+        return WeeklyTotalsView(weeks: state.weekStacks);
       case Period.month:
         return MonthlyTotalsView(months: state.monthRows);
     }

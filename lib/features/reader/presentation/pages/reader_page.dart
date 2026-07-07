@@ -1312,28 +1312,29 @@ int nodeIndexForOffset(List<Fb2Node> nodes, int offset) {
 /// pixel token:
 ///  * [ReadingMargin.none] → **0.0** — no gutter ⇒ full-width text (the owner's
 ///    edge-to-edge default; `0 * width == 0` on every screen);
-///  * [ReadingMargin.small] → **0.04** (≈ 4% per side — genuinely small);
-///  * [ReadingMargin.medium] → **0.10** (≈ 10% per side);
-///  * [ReadingMargin.large] → **0.18** (≈ 18% per side).
+///  * [ReadingMargin.small] → **0.02** (≈ 2% per side — genuinely small);
+///  * [ReadingMargin.medium] → **0.05** (≈ 5% per side);
+///  * [ReadingMargin.large] → **0.09** (≈ 9% per side).
 ///
 /// The fractions roughly **double** between steps so the four options read as
-/// clearly distinct on any width: at a ~400 px phone they are 0 / 16 / 40 / 72
-/// px per side; at a ~900 px landscape/tablet they are 0 / 36 / 90 / 162 px per
-/// side. This deliberately **replaces** the old fixed-px gutter + the fixed 680
-/// `kReaderContentMaxWidth` cap (both removed in reader-polish-6): the fixed cap
-/// snapped the column to 680 + centred it in landscape, producing a big base
-/// gutter against which the small px steps were invisible. A proportional margin
-/// is the single, screen-aware horizontal-width control.
+/// clearly distinct on any width. They were **halved** 2026-06-16 (was
+/// 0.04/0.10/0.18) so even the Large gutter sits tighter than before — the prior
+/// steps left too much side margin. This deliberately **replaces** the old
+/// fixed-px gutter + the fixed 680 `kReaderContentMaxWidth` cap (both removed in
+/// reader-polish-6): the fixed cap snapped the column to 680 + centred it in
+/// landscape, producing a big base gutter against which the small px steps were
+/// invisible. A proportional margin is the single, screen-aware horizontal-width
+/// control.
 double readingMarginFraction(ReadingMargin margin) {
   switch (margin) {
     case ReadingMargin.none:
       return 0.0;
     case ReadingMargin.small:
-      return 0.04;
+      return 0.02;
     case ReadingMargin.medium:
-      return 0.10;
+      return 0.05;
     case ReadingMargin.large:
-      return 0.18;
+      return 0.09;
   }
 }
 

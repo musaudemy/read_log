@@ -49,6 +49,8 @@
 /// forward dwell-reading confirms again, page by page.
 library;
 
+import '../fb2/synthetic_pages.dart';
+
 /// The default reading **dwell floor**: a page must be on screen at least this
 /// long before it counts as *read* (peek-prevention — AC-R12 / L1).
 ///
@@ -65,7 +67,12 @@ const Duration kReadingDwellFloor = Duration(milliseconds: 1500);
 /// doing any offset→page math (that stays `SyntheticPages`' single home — the
 /// value is injected, not computed here). A jump above `confirmed + this` stays
 /// disconnected (the jumped-over span is never confirmed — TC-R7-TRACK-010).
-const int kContiguityBand = 1500;
+///
+/// **Locked to [SyntheticPages.pageSize]** so "one synthetic page" stays one page
+/// if the page size is ever retuned (it was 1500 → 2285 on 2026-06-16) — the band
+/// must track the granularity progress is committed in, or a one-page contiguous
+/// scroll would exceed the band and never reconnect.
+const int kContiguityBand = SyntheticPages.pageSize;
 
 /// Maintains monotonic confirmed reading progress + a latest-position bookmark
 /// from a stream of page-change events. Pure + deterministic (inject the

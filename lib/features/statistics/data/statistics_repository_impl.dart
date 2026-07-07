@@ -91,6 +91,35 @@ class StatisticsRepositoryImpl implements StatisticsRepository {
   }
 
   @override
+  Future<List<BookDayPages>> seriesByBookForPeriod(
+    Period period, {
+    required DateTime anchor,
+  }) async {
+    final range = DateRange.forPeriod(period, anchor: anchor);
+    final rows = await _entryDao.sumByBookAndDateInRange(
+      civilDate(range.start),
+      civilDate(range.endInclusive),
+    );
+    // Resolve each distinct book's title once (not per row).
+    final titles = <int, String>{};
+    final result = <BookDayPages>[];
+    for (final row in rows) {
+      if (!titles.containsKey(row.bookId)) {
+        titles[row.bookId] = (await _bookDao.getById(row.bookId))?.title ?? '';
+      }
+      result.add(
+        BookDayPages(
+          row.bookId,
+          titles[row.bookId]!,
+          parseCivilDate(row.date),
+          row.pages,
+        ),
+      );
+    }
+    return result;
+  }
+
+  @override
   Future<int> currentStreak(DateTime now) async {
     final isoDates = await _entryDao.distinctEntryDates();
     return ProgressEngine.currentStreak(

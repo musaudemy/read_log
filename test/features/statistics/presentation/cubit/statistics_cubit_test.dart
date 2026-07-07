@@ -63,12 +63,14 @@ void main() {
         BookPages(2, 'Sapiens', 10),
       ];
 
-  /// Stubs the three one-shot queries for [period].
+  /// Stubs the one-shot queries for [period] (total / series / breakdown /
+  /// per-book series — the latter feeds the Week view's stacked bars).
   void stub({
     required Period period,
     required int total,
     required List<DayPages> series,
     List<BookPages> bd = const [],
+    List<BookDayPages> byBook = const [],
   }) {
     when(() => repo.totalForPeriod(period, anchor: any(named: 'anchor')))
         .thenAnswer((_) async => total);
@@ -76,6 +78,8 @@ void main() {
         .thenAnswer((_) async => series);
     when(() => repo.breakdownForPeriod(period, anchor: any(named: 'anchor')))
         .thenAnswer((_) async => bd);
+    when(() => repo.seriesByBookForPeriod(period, anchor: any(named: 'anchor')))
+        .thenAnswer((_) async => byBook);
   }
 
   // The most recently armed fake midnight timer (captured by the fake
@@ -411,6 +415,12 @@ void main() {
           anchor: any(named: 'anchor'),
         ),
       ).thenAnswer((_) async => breakdown());
+      when(
+        () => repo.seriesByBookForPeriod(
+          Period.day,
+          anchor: any(named: 'anchor'),
+        ),
+      ).thenAnswer((_) async => const <BookDayPages>[]);
 
       final cubit = build();
       streakCtrl.add(3);
@@ -459,6 +469,12 @@ void main() {
           anchor: any(named: 'anchor'),
         ),
       ).thenAnswer((_) async => const <BookPages>[]);
+      when(
+        () => repo.seriesByBookForPeriod(
+          Period.day,
+          anchor: any(named: 'anchor'),
+        ),
+      ).thenAnswer((_) async => const <BookDayPages>[]);
 
       final cubit = build();
       streakCtrl.add(1); // generation 1 → June query (completer[6])

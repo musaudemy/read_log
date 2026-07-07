@@ -52,7 +52,7 @@ void main() {
     title: 'War and Peace',
     author: 'Leo Tolstoy',
     filePath: 'war.fb2',
-    totalChars: 90000, // → 60 pages
+    totalChars: 90000, // → 40 pages
     bookmarkOffset: 0,
   );
 
@@ -254,7 +254,7 @@ void main() {
     final sub = cubit.jumpRequests.listen(jumps.add);
 
     // The current position label is shown.
-    expect(find.text('p.1 / 60'), findsOneWidget);
+    expect(find.text('p.1 / 40'), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('reader_goto_field')), '10');
     await tester.tap(find.byKey(const Key('reader_goto_button')));
@@ -278,7 +278,7 @@ void main() {
     final sub = cubit.jumpRequests.listen(jumps.add);
 
     final slider = find.byKey(const Key('reader_goto_slider'));
-    expect(slider, findsOneWidget, reason: '60 pages → the slider is shown');
+    expect(slider, findsOneWidget, reason: '40 pages → the slider is shown');
     // Field starts empty; nothing has jumped yet.
     expect(_fieldText(tester), isEmpty);
     expect(jumps, isEmpty);
@@ -293,7 +293,7 @@ void main() {
     final draggedPage = int.parse(draggedText);
     expect(
       draggedPage,
-      inInclusiveRange(1, 60),
+      inInclusiveRange(1, 40),
       reason: 'the live field text mirrors the slider value (1..totalPages)',
     );
     expect(
@@ -364,12 +364,12 @@ void main() {
     final jumps = <int>[];
     final sub = cubit.jumpRequests.listen(jumps.add);
 
-    // Above totalPages (60) → rejected.
+    // Above totalPages (40) → rejected.
     await tester.enterText(find.byKey(const Key('reader_goto_field')), '999');
     await tester.tap(find.byKey(const Key('reader_goto_button')));
     await settle(tester);
     expect(jumps, isEmpty, reason: 'out-of-range must not jump');
-    expect(find.textContaining('1 to 60'), findsOneWidget);
+    expect(find.textContaining('1 to 40'), findsOneWidget);
     expect(find.byKey(const Key('reader_goto_field')), findsOneWidget);
 
     // 0 (below the 1..totalPages range) → rejected.

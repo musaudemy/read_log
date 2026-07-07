@@ -12,7 +12,8 @@ void main() {
     });
 
     test('TC-R2-PAGE-002 non-multiple → 3 (ceil)', () {
-      expect(SyntheticPages.totalPages(3001), 3);
+      // 2*2285 + 1 == 4571 → ceil(4571 / 2285) == 3.
+      expect(SyntheticPages.totalPages(4571), 3);
     });
 
     test('one char → 1 page', () {
@@ -35,8 +36,8 @@ void main() {
       expect(SyntheticPages.pageForOffset(0, totalChars: 3000), 0);
     });
 
-    test('TC-R2-PAGE-004 offset == exact multiple (1500) → page 1', () {
-      expect(SyntheticPages.pageForOffset(1500, totalChars: 3000), 1);
+    test('TC-R2-PAGE-004 offset == exact multiple (2285) → page 1', () {
+      expect(SyntheticPages.pageForOffset(2285, totalChars: 3000), 1);
     });
 
     test('TC-R2-PAGE-005 offset mid-page (2999) → page 1', () {
@@ -51,7 +52,7 @@ void main() {
     });
 
     test('offset == totalChars clamps to last page (not one past)', () {
-      // floor(3000/1500) == 2, but totalPages-1 == 1 → must clamp to 1.
+      // floor(3000/2285) == 1; totalPages-1 == 1 → stays at 1 (no over-run).
       expect(SyntheticPages.pageForOffset(3000, totalChars: 3000), 1);
     });
 
@@ -70,8 +71,8 @@ void main() {
       expect(SyntheticPages.offsetForPage(0), 0);
     });
 
-    test('page 2 → offset 3000', () {
-      expect(SyntheticPages.offsetForPage(2), 3000);
+    test('page 2 → offset 4570', () {
+      expect(SyntheticPages.offsetForPage(2), 4570); // 2 * 2285
     });
 
     test('negative page clamps to offset 0', () {

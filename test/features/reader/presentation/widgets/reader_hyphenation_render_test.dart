@@ -1,10 +1,9 @@
 // Reader "text wrapping" render specs (AC-HY1 / AC-HY4 / AC-HY5). Proves a PLAIN
-// body paragraph breaks long words with a REAL hyphen on a narrow column, and —
-// the offset-integrity guarantee — that a highlighted node, a selection-mode node,
-// and a styled-run node are NEVER hyphenated (so the char-offset model the
-// highlight/selection paths depend on is untouched). Uses a real loaded
-// hyphenator; the column width is a fraction of the measured word width so the
-// break is forced regardless of the headless test font's metrics.
+// body paragraph has invisible soft hyphens (U+00AD) injected into its rendered
+// text (Flutter then breaks + justifies at those points), and — the offset-
+// integrity guarantee — that a highlighted node, a selection-mode node, and a
+// styled-run node are NEVER hyphenated (so the char-offset model the highlight/
+// selection paths depend on, and a SelectionArea copy, stay byte-exact).
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:read_log/core/fb2/fb2_document.dart';
@@ -23,19 +22,10 @@ void main() {
     await hyphenator.load();
   });
 
-  // A long single Russian word (no spaces, no '-') that MUST break mid-word on a
-  // narrow column — so a real hyphen is the only way to wrap it.
+  const soft = '­'; // U+00AD soft hyphen
+
+  // A long single Russian word (no spaces) with several interior break points.
   const longWord = 'высокопревосходительство'; // 24 letters
-
-  const bodyStyle = TextStyle(fontSize: 19);
-
-  double measure(String text) {
-    final tp = TextPainter(
-      text: const TextSpan(text: longWord, style: bodyStyle),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    return tp.width;
-  }
 
   Fb2NodeView nodeView({
     required ReadingHyphenator h,
@@ -52,7 +42,6 @@ void main() {
         palette: ReadingPalette.paper,
         highlights: highlights,
         selectionTracker: selectionTracker,
-        // suppressIndent so the whole narrow column is available to the word.
         suppressIndent: true,
         hyphenator: h,
       );
@@ -72,35 +61,27 @@ void main() {
     return buf.toString();
   }
 
-  // A column a quarter of the word's measured width → it must break into ~4 lines.
-  Future<void> pumpNarrow(WidgetTester tester, Widget node) => tester.pumpApp(
-        Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(width: measure(longWord) / 4, child: node),
-        ),
-      );
-
   testWidgets(
-      'AC-HY1: a plain body paragraph breaks a long word with a REAL hyphen on a '
-      'narrow column', (tester) async {
-    await pumpNarrow(tester, nodeView(h: hyphenator));
+      'AC-HY1: a plain body paragraph has soft hyphens injected into its text',
+      (tester) async {
+    await tester.pumpApp(nodeView(h: hyphenator));
     final text = renderedText(tester);
-    expect(text, contains('-'), reason: 'a real hyphen at the break');
-    expect(text, isNot(contains('­')), reason: 'no stray soft hyphens');
+    expect(text, contains(soft), reason: 'soft-hyphen break points injected');
+    // Stripping the soft hyphens recovers the source word — text is not mutated.
+    expect(text.replaceAll(soft, ''), longWord);
   });
 
   testWidgets(
       'AC-HY5: with the Noop hyphenator (not ready / degrade) the same paragraph '
       'renders the word unchanged', (tester) async {
-    await pumpNarrow(tester, nodeView(h: const NoopReadingHyphenator()));
+    await tester.pumpApp(nodeView(h: const NoopReadingHyphenator()));
     expect(renderedText(tester), longWord);
   });
 
   testWidgets(
       'AC-HY4: a node with an overlapping highlight is NOT hyphenated (the '
       'highlight path keeps the char-offset model intact)', (tester) async {
-    await pumpNarrow(
-      tester,
+    await tester.pumpApp(
       nodeView(
         h: hyphenator,
         highlights: const [
@@ -108,43 +89,33 @@ void main() {
         ],
       ),
     );
-    // Same chars as the source, just split by highlight color — never a hyphen.
-    expect(renderedText(tester), isNot(contains('-')));
+    expect(renderedText(tester), isNot(contains(soft)));
   });
 
   testWidgets(
       'AC-HY4: in selection mode (selectionTracker != null) the node is NOT '
-      'hyphenated (selection capture offsets stay exact)', (tester) async {
+      'hyphenated (selection capture offsets + copy stay exact)',
+      (tester) async {
     final tracker = ReaderSelectionTracker();
     await tester.pumpApp(
       SelectionArea(
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: measure(longWord) / 4,
-            child: nodeView(h: hyphenator, selectionTracker: tracker),
-          ),
-        ),
+        child: nodeView(h: hyphenator, selectionTracker: tracker),
       ),
     );
-    expect(renderedText(tester), isNot(contains('-')));
+    expect(renderedText(tester), isNot(contains(soft)));
   });
 
   testWidgets(
       'a paragraph with a styled (emphasis) run is NOT hyphenated (only all-plain '
       'paragraphs take the hyphenated path)', (tester) async {
-    await pumpNarrow(
-      tester,
+    await tester.pumpApp(
       nodeView(
         h: hyphenator,
         runs: const [
-          Fb2InlineRun(
-            'высокопревосходительство',
-            style: Fb2InlineStyle.emphasis,
-          ),
+          Fb2InlineRun(longWord, style: Fb2InlineStyle.emphasis),
         ],
       ),
     );
-    expect(renderedText(tester), isNot(contains('-')));
+    expect(renderedText(tester), isNot(contains(soft)));
   });
 }

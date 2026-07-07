@@ -6,8 +6,10 @@ import '../../../../core/utils/date_x.dart';
 
 /// The **Day** view's body: a weekday-aligned month calendar (Monday-first,
 /// matching [kFirstDayOfWeek]). Each real day cell shows its day-of-month + the
-/// pages read that day; blank padding cells render nothing. With a goal set
-/// (via [metByDate]) each past/today cell also carries a tri-state mark
+/// pages read that day (the count is the prominent figure — bigger, bold, and
+/// accent-colored when there was reading). [today] is marked with a distinct
+/// ring, and **future** days render blank (no `0` ahead of today). With a goal
+/// set (via [metByDate]) each past/today cell also carries a tri-state mark
 /// (✓ met / today-neutral / past-✗) — the same rule the old `HabitHistoryGrid`
 /// used (D-GOAL-MET).
 ///
@@ -27,6 +29,7 @@ class MonthCalendarView extends StatelessWidget {
     this.monthLabel,
     this.monthTotal,
     this.metByDate,
+    this.today,
     super.key,
   });
 
@@ -49,9 +52,12 @@ class MonthCalendarView extends StatelessWidget {
   ///  * `null` map (the default) ⇒ **no goal** → counts only, no marks;
   ///  * a present map ⇒ per-day `true` (met) / `false` (missed) / `null`
   ///    (today-not-yet → neutral, never ✗).
-  ///
-  /// Stage 3 wires the real goal-met data; this step passes `null`.
   final Map<String, bool?>? metByDate;
+
+  /// "Today" — its cell is ringed distinctly and every day strictly **after** it
+  /// renders blank (no `0` for days that haven't happened). `null` ⇒ no
+  /// today-marking / no future-blanking (e.g. a standalone test).
+  final DateTime? today;
 
   /// Mon…Sun column headers (Monday-first to match [kFirstDayOfWeek]).
   static const List<String> _weekdayLabels = [
@@ -67,6 +73,8 @@ class MonthCalendarView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final todayStart =
+        today == null ? null : DateTime(today!.year, today!.month, today!.day);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -109,6 +117,9 @@ class MonthCalendarView extends StatelessWidget {
                   pages: pagesByDate[civilDate(cell.date!)] ?? 0,
                   met: metByDate?[civilDate(cell.date!)],
                   hasGoal: metByDate != null,
+                  isToday: todayStart != null && cell.date! == todayStart,
+                  isFuture:
+                      todayStart != null && cell.date!.isAfter(todayStart),
                 ),
           ],
         ),
@@ -149,19 +160,23 @@ class _Header extends StatelessWidget {
   }
 }
 
-/// One real day cell: day-of-month + pages, plus an optional tri-state goal
-/// mark. The tri-state matches the old `HabitDayCell`:
+/// One real day cell: a small day-of-month label above the prominent **pages
+/// count** (bigger, bold, accent-colored when > 0), or — with a goal set — a
+/// tri-state goal mark in place of the count:
 ///  * **met** (`met == true`) → a ✓ in the success family;
-///  * **today, not yet** (`hasGoal && met == null`) → neutral outline, no mark;
+///  * **today, not yet** (`hasGoal && met == null`) → neutral, no mark;
 ///  * **past miss** (`met == false`) → a muted ✗.
 ///
-/// With no goal ([hasGoal] false) there is no mark and no Semantics status word.
+/// [isToday] rings the cell distinctly; [isFuture] renders the cell blank below
+/// the day number (no `0` for a day that hasn't happened).
 class _DayCell extends StatelessWidget {
   const _DayCell({
     required this.date,
     required this.pages,
     required this.met,
     required this.hasGoal,
+    required this.isToday,
+    required this.isFuture,
     super.key,
   });
 
@@ -175,6 +190,12 @@ class _DayCell extends StatelessWidget {
   /// Whether a goal is set (drives whether any mark / status word renders).
   final bool hasGoal;
 
+  /// Whether this cell is "today" (a distinct ring + accented day number).
+  final bool isToday;
+
+  /// Whether this day is strictly after today (renders blank — no `0`).
+  final bool isFuture;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -182,44 +203,62 @@ class _DayCell extends StatelessWidget {
     final semantic = context.semanticColors;
     final pageWord = pages == 1 ? 'page' : 'pages';
 
-    final Color background;
-    final Color foreground;
-    final Border? border;
-    final IconData? markIcon;
-    final String? statusWord;
+    Color background;
+    Color dayColor;
+    Border? border;
+    IconData? markIcon;
+    String? statusWord;
 
-    if (!hasGoal) {
-      // No goal → counts only, no mark.
+    if (isFuture) {
+      // A day that hasn't happened — neutral, no count, no mark.
       background = colorScheme.surfaceContainerHighest;
-      foreground = colorScheme.onSurface;
+      dayColor = colorScheme.onSurfaceVariant;
+      border = null;
+      markIcon = null;
+      statusWord = null;
+    } else if (!hasGoal) {
+      background = colorScheme.surfaceContainerHighest;
+      dayColor = colorScheme.onSurfaceVariant;
       border = null;
       markIcon = null;
       statusWord = null;
     } else if (met == true) {
       background = semantic.successContainer;
-      foreground = semantic.onSuccessContainer;
+      dayColor = semantic.onSuccessContainer;
       border = null;
       markIcon = Icons.check;
       statusWord = 'met';
     } else if (met == null) {
-      // Today, not yet met → neutral outline, never ✗.
-      background = Colors.transparent;
-      foreground = colorScheme.onSurfaceVariant;
-      border = Border.all(color: colorScheme.outline);
+      // Today, not yet met → neutral, never ✗ (the today ring is added below).
+      background = colorScheme.surfaceContainerHighest;
+      dayColor = colorScheme.onSurfaceVariant;
+      border = null;
       markIcon = null;
       statusWord = 'today, not yet';
     } else {
       // Past miss → muted ✗, low emphasis.
       background = colorScheme.surfaceContainerHighest;
-      foreground = colorScheme.onSurfaceVariant;
+      dayColor = colorScheme.onSurfaceVariant;
       border = null;
       markIcon = Icons.close;
       statusWord = 'not met';
     }
 
-    final semanticsLabel = statusWord == null
-        ? '${civilDate(date)}: $pages $pageWord'
-        : '${civilDate(date)}: $pages $pageWord, $statusWord';
+    // The today ring takes visual precedence over a goal-state border.
+    if (isToday) {
+      border = Border.all(color: colorScheme.primary, width: 1.5);
+      dayColor = colorScheme.primary;
+    }
+
+    // The prominent count color: the accent when there was reading, muted at 0.
+    final countColor =
+        pages > 0 ? colorScheme.primary : colorScheme.onSurfaceVariant;
+
+    final semanticsLabel = isFuture
+        ? '${civilDate(date)}: upcoming'
+        : statusWord == null
+            ? '${civilDate(date)}: $pages $pageWord'
+            : '${civilDate(date)}: $pages $pageWord, $statusWord';
 
     return Semantics(
       label: semanticsLabel,
@@ -233,23 +272,33 @@ class _DayCell extends StatelessWidget {
             border: border,
             borderRadius: BorderRadius.circular(AppRadius.small),
           ),
-          padding: const EdgeInsets.all(AppSpacing.xs),
+          padding: const EdgeInsets.symmetric(
+            vertical: AppSpacing.xs,
+            horizontal: AppSpacing.xxs,
+          ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Text(
                 '${date.day}',
-                style: theme.textTheme.labelSmall?.copyWith(color: foreground),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: dayColor,
+                  fontWeight: isToday ? FontWeight.w700 : null,
+                ),
               ),
-              if (markIcon != null)
-                Icon(markIcon, size: AppSpacing.md, color: foreground)
+              const SizedBox(height: AppSpacing.xxs),
+              if (isFuture)
+                // No count for a day that hasn't happened.
+                const SizedBox.shrink()
+              else if (markIcon != null)
+                Icon(markIcon, size: AppSpacing.md, color: dayColor)
               else
                 Text(
                   '$pages',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: foreground,
-                    fontWeight: FontWeight.w600,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: countColor,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
             ],

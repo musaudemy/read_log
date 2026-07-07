@@ -13,8 +13,9 @@ import 'book_cover_placeholder.dart';
 /// [BookCoverPlaceholder]), with overlays — a finished check (Finished shelf), a
 /// "▲ N today" pill ([readToday] > 0), a missing-file warning badge
 /// ([fileMissing], design-spec E.2) — a slim [ProgressBar] hugging the cover's
-/// bottom edge on the **Reading** shelf only, then a 2-line title + 1-line
-/// author block beneath.
+/// bottom edge on the **Reading** shelf only, then a 2-line title beneath. The
+/// author is NOT shown on the tile (the denser 3-up grid drops it; it remains in
+/// the accessibility label) — a "File missing" line replaces it on a broken book.
 ///
 /// Renders only — all progress math comes off the [Book]'s `ProgressEngine`
 /// getters (no math in the widget). Tokens-only: every color is a
@@ -131,22 +132,14 @@ class BookCoverCard extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
+                      // The author line is intentionally omitted from the tile
+                      // (denser 3-up grid). Only a broken book annotates the title.
                       if (fileMissing) ...[
                         const SizedBox(height: AppSpacing.xs),
                         Text(
                           'File missing',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: colorScheme.error,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ] else if (hasAuthor) ...[
-                        const SizedBox(height: AppSpacing.xs),
-                        Text(
-                          book.author,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

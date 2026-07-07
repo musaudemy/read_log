@@ -199,7 +199,7 @@ void main() {
   group('ReaderCubit scroll → page + TOC jump (TC-R6-CUBIT-002/003)', () {
     test(
         'TC-R6-CUBIT-002: onScrollOffset(4500) → currentPage == '
-        'pageForOffset(4500) == 3', () async {
+        'pageForOffset(4500) == 1', () async {
       final cubit = build();
       await cubit.open(7);
 
@@ -209,7 +209,7 @@ void main() {
         state.currentPage,
         SyntheticPages.pageForOffset(4500, totalChars: 90000),
       );
-      expect(state.currentPage, 3);
+      expect(state.currentPage, 1); // floor(4500 / 2285) == 1
       expect(cubit.currentCharOffset, 4500);
       await cubit.close();
     });
@@ -422,7 +422,7 @@ void main() {
   });
 
   group('ReaderCubit exit-commit (TC-R7-EXIT-001..007 + C3 tail)', () {
-    // pageSize 1500; book totalChars 90000 ⇒ 60 synthetic pages.
+    // pageSize 2285; book totalChars 90000 ⇒ 40 synthetic pages.
     // A dwell-read advances the fake clock past T (1.5s) on each page so the
     // tracker confirms the scrolled position.
     const t = 1600; // ms ≥ dwell floor
@@ -448,17 +448,17 @@ void main() {
       final cubit = build(clock: now.call);
       await cubit.open(7);
 
-      // Dwell-read to offset 4500 (page 3) in one step, then settle.
+      // Dwell-read to offset 4500 (page 1) in one step, then settle.
       await dwellReadTo(cubit, now, 4500);
       await cubit.prepareExit(); // settles the final dwell
 
-      expect(cubit.confirmedPage, 3);
-      expect(cubit.bookmarkPage, 3);
+      expect(cubit.confirmedPage, 1);
+      expect(cubit.bookmarkPage, 1);
       expect(cubit.exitNeedsDialog, isFalse, reason: 'not ahead → no dialog');
 
       await cubit.commitOnExit(save: false);
-      // page for offset 4500 == 3.
-      verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+      // page for offset 4500 == 1.
+      verify(() => bookRepo.updateCurrentPage(7, 1, now: any(named: 'now')))
           .called(1);
       await cubit.close();
     });
@@ -468,20 +468,20 @@ void main() {
       final cubit = build(clock: now.call);
       await cubit.open(7);
 
-      // Dwell-read to page ~3 (confirmed), then SKIM ahead to page ~10
+      // Dwell-read to page ~1 (confirmed), then SKIM ahead to page ~6
       // (dwell < T) and stop.
-      await dwellReadTo(cubit, now, 4500); // confirmed → page 3
-      cubit.onScrollOffset(15000); // skim ahead (page 10)
+      await dwellReadTo(cubit, now, 4500); // confirmed → page 1
+      cubit.onScrollOffset(15000); // skim ahead (page 6)
       now.advance(const Duration(milliseconds: 200)); // < T
       await cubit.prepareExit();
 
-      expect(cubit.confirmedPage, 3);
-      expect(cubit.bookmarkPage, 10);
+      expect(cubit.confirmedPage, 1);
+      expect(cubit.bookmarkPage, 6);
       expect(cubit.exitNeedsDialog, isTrue);
       await cubit.close();
     });
 
-    test('TC-R7-EXIT-003: Keep branch commits confirmed (page 3)', () async {
+    test('TC-R7-EXIT-003: Keep branch commits confirmed (page 1)', () async {
       final now = _Now(DateTime(2026, 6, 5, 9));
       final cubit = build(clock: now.call);
       await cubit.open(7);
@@ -491,23 +491,22 @@ void main() {
       await cubit.prepareExit();
 
       await cubit.commitOnExit(save: false); // Keep
-      verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+      verify(() => bookRepo.updateCurrentPage(7, 1, now: any(named: 'now')))
           .called(1);
       await cubit.close();
     });
 
-    test('TC-R7-EXIT-004: Save branch commits the bookmark (page 10)',
-        () async {
+    test('TC-R7-EXIT-004: Save branch commits the bookmark (page 6)', () async {
       final now = _Now(DateTime(2026, 6, 5, 9));
       final cubit = build(clock: now.call);
       await cubit.open(7);
       await dwellReadTo(cubit, now, 4500);
-      cubit.onScrollOffset(15000); // bookmark page 10
+      cubit.onScrollOffset(15000); // bookmark page 6
       now.advance(const Duration(milliseconds: 200));
       await cubit.prepareExit();
 
       await cubit.commitOnExit(save: true); // Save the further page
-      verify(() => bookRepo.updateCurrentPage(7, 10, now: any(named: 'now')))
+      verify(() => bookRepo.updateCurrentPage(7, 6, now: any(named: 'now')))
           .called(1);
       // and the confirmed offset persisted reflects the SAVED (bookmark) offset.
       verify(() => repo.saveConfirmedOffset(7, 15000)).called(1);
@@ -538,7 +537,7 @@ void main() {
       await dwellReadTo(cubit, now, 4500);
 
       await cubit.notifyExit(from: ReaderExitTrigger.background);
-      verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+      verify(() => bookRepo.updateCurrentPage(7, 1, now: any(named: 'now')))
           .called(1);
       await cubit.close();
     });
@@ -569,15 +568,15 @@ void main() {
         '(finishedAt sets)', () async {
       final now = _Now(DateTime(2026, 6, 5, 9));
       final cubit = build(clock: now.call);
-      await cubit.open(7); // totalChars 90000 ⇒ totalPages 60
+      await cubit.open(7); // totalChars 90000 ⇒ totalPages 40
 
       // Dwell-read to the exact end of the book (offset == totalChars).
       await dwellReadTo(cubit, now, 90000);
       await cubit.prepareExit();
 
       await cubit.commitOnExit(save: false);
-      // Tail rule: commit totalPages (60), not pageForOffset(90000) (== 59).
-      verify(() => bookRepo.updateCurrentPage(7, 60, now: any(named: 'now')))
+      // Tail rule: commit totalPages (40), not pageForOffset(90000) (== 39).
+      verify(() => bookRepo.updateCurrentPage(7, 40, now: any(named: 'now')))
           .called(1);
       await cubit.close();
     });
@@ -613,30 +612,30 @@ void main() {
         'dialog but Keep still commits the confirmed page (0)', () async {
       final now = _Now(DateTime(2026, 6, 5, 9));
       final cubit = build(clock: now.call);
-      await cubit.open(7); // 90000 chars → 60 pages
+      await cubit.open(7); // 90000 chars → 40 pages
 
-      cubit.jumpToOffset(60000); // page 40
+      cubit.jumpToOffset(60000); // page 26
       now.advance(const Duration(seconds: 5)); // long dwell on the landing
-      cubit.goToPage(50); // page 50 (a second navigation)
+      cubit.goToPage(35); // page 35 (a second navigation)
       now.advance(const Duration(seconds: 5));
       await cubit.prepareExit();
 
       // A jump landing is navigation: confirmed never moved despite the dwell.
       expect(cubit.confirmedOffset, 0);
       expect(cubit.confirmedPage, 0);
-      // The bookmark followed the last jump (page 50's start offset).
-      expect(cubit.bookmarkOffset, SyntheticPages.offsetForPage(50));
+      // The bookmark followed the last jump (page 35's start offset).
+      expect(cubit.bookmarkOffset, SyntheticPages.offsetForPage(35));
       // BUG D part 1: a deliberate forward jump past confirmed arms the dialog —
-      // the user skimmed ahead (page 50 > confirmed page 0). The UI offers
+      // the user skimmed ahead (page 35 > confirmed page 0). The UI offers
       // Save/Keep rather than silently counting the jumped span.
       expect(cubit.exitNeedsDialog, isTrue);
 
-      // Keep (the default) commits the CONFIRMED page (0) — never the jumped 50.
+      // Keep (the default) commits the CONFIRMED page (0) — never the jumped 35.
       await cubit.commitOnExit(save: false);
       verify(() => bookRepo.updateCurrentPage(7, 0, now: any(named: 'now')))
           .called(1);
       verifyNever(
-        () => bookRepo.updateCurrentPage(7, 50, now: any(named: 'now')),
+        () => bookRepo.updateCurrentPage(7, 35, now: any(named: 'now')),
       );
       await cubit.close();
     });
@@ -702,8 +701,8 @@ void main() {
         author: 'Leo Tolstoy',
         filePath: 'war.fb2',
         totalChars: 90000,
-        bookmarkOffset: 30000, // page 20
-        confirmedOffset: 7500, // page 5
+        bookmarkOffset: 30000, // page 13
+        confirmedOffset: 7500, // page 3
       );
       when(() => repo.getReaderBook(any())).thenAnswer((_) async => seededBook);
 
@@ -720,13 +719,13 @@ void main() {
       );
       await c1.close();
 
-      // (2) A deliberate forward JUMP PAST the seed (page 30 > seeded page 20) is
+      // (2) A deliberate forward JUMP PAST the seed (page 19 > seeded page 13) is
       // a real user navigation that skimmed ahead → the dialog DOES arm now
       // (BUG D part 1 — a forward jump was previously silently counted/ignored).
       final now2 = _Now(DateTime(2026, 6, 5, 9));
       final c2 = build(clock: now2.call);
       await c2.open(7);
-      c2.jumpToOffset(45000); // page 30 — a forward jump past the seed (p20)
+      c2.jumpToOffset(45000); // page 19 — a forward jump past the seed (p13)
       now2.advance(const Duration(seconds: 5));
       await c2.prepareExit();
       expect(
@@ -734,9 +733,9 @@ void main() {
         isTrue,
         reason: 'a deliberate forward jump past the seed is a real skim-ahead',
       );
-      // Keep still commits the confirmed page (5), never the jumped page 30.
+      // Keep still commits the confirmed page (3), never the jumped page 19.
       await c2.commitOnExit(save: false);
-      verify(() => bookRepo.updateCurrentPage(7, 5, now: any(named: 'now')))
+      verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
           .called(1);
       await c2.close();
 
@@ -744,7 +743,7 @@ void main() {
       final now3 = _Now(DateTime(2026, 6, 5, 9));
       final c3 = build(clock: now3.call);
       await c3.open(7);
-      c3.onScrollOffset(40000); // page 26 — a real scroll above the seed
+      c3.onScrollOffset(40000); // page 17 — a real scroll above the seed
       now3.advance(const Duration(milliseconds: 200)); // peek (no confirm)
       await c3.prepareExit();
       expect(
@@ -760,7 +759,7 @@ void main() {
       final now4 = _Now(DateTime(2026, 6, 5, 9));
       final c4 = build(clock: now4.call);
       await c4.open(7);
-      c4.jumpToOffset(15000); // page 10 — below the seeded page 20
+      c4.jumpToOffset(15000); // page 6 — below the seeded page 13
       now4.advance(const Duration(seconds: 5));
       await c4.prepareExit();
       expect(
@@ -783,7 +782,7 @@ void main() {
         'never advances confirmed', () async {
       final now = _Now(DateTime(2026, 6, 5, 9));
       final cubit = build(clock: now.call);
-      await cubit.open(7); // 90000 chars → 60 pages
+      await cubit.open(7); // 90000 chars → 40 pages
 
       final jumps = <int>[];
       final changes = <ReaderPageChange>[];
@@ -794,7 +793,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(jumps, [SyntheticPages.offsetForPage(9)]);
-      expect(SyntheticPages.offsetForPage(9), 13500);
+      expect(SyntheticPages.offsetForPage(9), 20565); // 9 * 2285
       expect(changes.last.isJump, isTrue);
       expect(changes.last.page, 9);
       expect(cubit.currentPage, 9);
@@ -813,15 +812,15 @@ void main() {
     test('TC-GOTO-002: out-of-range pages clamp to [0, totalPages-1]; no crash',
         () async {
       final cubit = build();
-      await cubit.open(7); // 60 pages → max 0-based index 59
+      await cubit.open(7); // 40 pages → max 0-based index 39
 
       final changes = <ReaderPageChange>[];
       final cs = cubit.pageChanges.listen(changes.add);
 
-      cubit.goToPage(999); // → clamps to 59
+      cubit.goToPage(999); // → clamps to 39
       await Future<void>.delayed(Duration.zero);
-      expect(changes.last.page, 59);
-      expect(cubit.currentPage, 59);
+      expect(changes.last.page, 39);
+      expect(cubit.currentPage, 39);
       // A jump to the (clamped) last page never confirms → no C3 tail-finish.
       expect(cubit.confirmedOffset, 0);
 
@@ -840,21 +839,22 @@ void main() {
         'NOT the jumped page; confirmed never leapt across the gap', () async {
       final now = _Now(DateTime(2026, 6, 5, 9));
       final cubit = build(clock: now.call);
-      await cubit.open(7); // 90000 chars → 60 pages
+      await cubit.open(7); // 90000 chars → 40 pages
 
       // Contiguously dwell-read to page 3 (confirmed): step from the frontier so
-      // each scroll is contiguous and confirms. The page-3 dwell is settled by
-      // the following event (the jump), so confirmed reaches page 3 below.
-      cubit.onScrollOffset(1500); // page 1
+      // each scroll is contiguous and confirms. The offsets land in each page's
+      // band (pageSize 2285). The page-3 dwell is settled by the following event
+      // (the jump), so confirmed reaches page 3 below.
+      cubit.onScrollOffset(2285); // page 1
       now.advance(const Duration(milliseconds: 1600));
-      cubit.onScrollOffset(3000); // page 2
+      cubit.onScrollOffset(4570); // page 2
       now.advance(const Duration(milliseconds: 1600));
-      cubit.onScrollOffset(4500); // page 3
+      cubit.onScrollOffset(6855); // page 3
       now.advance(const Duration(milliseconds: 1600));
 
-      // Go to page 50 (a deliberate forward jump PAST everything read so far).
+      // Go to page 30 (a deliberate forward jump PAST everything read so far).
       // This settles the page-3 dwell (confirming page 3) then jumps away.
-      cubit.goToPage(50);
+      cubit.goToPage(30);
       now.advance(const Duration(seconds: 5)); // long dwell at the landing
       await cubit.prepareExit();
 
@@ -871,7 +871,7 @@ void main() {
         reason: 'confirmed is the contiguously-read page 3; the jump never '
             'confirms across the gap',
       );
-      expect(cubit.bookmarkPage, 50);
+      expect(cubit.bookmarkPage, 30);
 
       // Default Keep commits the CONFIRMED page (3) — the jumped span is NOT
       // counted as read.
@@ -879,7 +879,7 @@ void main() {
       verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
           .called(1);
       verifyNever(
-        () => bookRepo.updateCurrentPage(7, 50, now: any(named: 'now')),
+        () => bookRepo.updateCurrentPage(7, 30, now: any(named: 'now')),
       );
       await cubit.close();
     });
@@ -894,7 +894,7 @@ void main() {
 
       // jumpToBookmark / jumpToHighlight both route through jumpToOffset — a
       // forward jump above the seed must arm the dialog identically.
-      cubit.jumpToOffset(45000); // page 30
+      cubit.jumpToOffset(45000); // page 19
       now.advance(const Duration(seconds: 5));
       await cubit.prepareExit();
 
@@ -917,24 +917,24 @@ void main() {
         'auto-finish (the jump is navigation, not a confirmed read)', () async {
       final now = _Now(DateTime(2026, 6, 5, 9));
       final cubit = build(clock: now.call);
-      await cubit.open(7); // 60 pages
+      await cubit.open(7); // 40 pages
 
-      // The settings sheet submits display "page 60" → goToPage(59).
-      cubit.goToPage(59);
+      // The settings sheet submits display "page 40" → goToPage(39).
+      cubit.goToPage(39);
       await Future<void>.delayed(Duration.zero);
-      expect(cubit.currentPage, 59);
+      expect(cubit.currentPage, 39);
       expect(cubit.confirmedOffset, 0);
 
       now.advance(const Duration(seconds: 5));
       await cubit.prepareExit();
       await cubit.commitOnExit(save: false);
 
-      // Commits the CONFIRMED page (0) — NEVER page 60 — so the book is not
+      // Commits the CONFIRMED page (0) — NEVER page 40 — so the book is not
       // flipped to finished by jumping to its last page.
       verify(() => bookRepo.updateCurrentPage(7, 0, now: any(named: 'now')))
           .called(1);
       verifyNever(
-        () => bookRepo.updateCurrentPage(7, 60, now: any(named: 'now')),
+        () => bookRepo.updateCurrentPage(7, 40, now: any(named: 'now')),
       );
       await cubit.close();
     });

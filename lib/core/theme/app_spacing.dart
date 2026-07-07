@@ -12,6 +12,9 @@ import 'package:flutter/widgets.dart';
 abstract final class AppSpacing {
   const AppSpacing._();
 
+  /// 2dp — micro gap (e.g. inside a dense calendar cell).
+  static const double xxs = 2;
+
   /// 4dp — hairline gap (e.g. between a value and its unit).
   static const double xs = 4;
 

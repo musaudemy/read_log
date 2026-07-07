@@ -22,6 +22,18 @@ class DatePagesRow {
   final int pages;
 }
 
+/// A `(bookId, date, pages)` triple returned by the per-book-per-day
+/// aggregation — the input to the Week view's per-book stacked bars.
+class BookDatePagesRow {
+  const BookDatePagesRow(this.bookId, this.date, this.pages);
+
+  final int bookId;
+
+  /// ISO `yyyy-MM-dd` civil date.
+  final String date;
+  final int pages;
+}
+
 /// Data-access object for the [ReadingEntries] table.
 ///
 /// Provides the upsert used by the write path, the baseline lookup, and the
@@ -219,6 +231,28 @@ class ReadingEntryDao extends DatabaseAccessor<AppDatabase>
     return query.map((row) {
       return BookPagesRow(
         row.read(readingEntries.bookId)!,
+        row.read(total) ?? 0,
+      );
+    }).get();
+  }
+
+  /// Per-`(book, day)` SUM of pages read within `[startIso, endIso]`
+  /// (inclusive) — the input to the Week view's per-book stacked bars. Only
+  /// `(book, day)` pairs with reading appear; the cubit folds these into per-week
+  /// per-book segments. Unordered (the fold groups by week + book).
+  Future<List<BookDatePagesRow>> sumByBookAndDateInRange(
+    String startIso,
+    String endIso,
+  ) {
+    final total = readingEntries.pagesRead.sum();
+    final query = selectOnly(readingEntries)
+      ..addColumns([readingEntries.bookId, readingEntries.date, total])
+      ..where(_inRangeAgg(startIso, endIso))
+      ..groupBy([readingEntries.bookId, readingEntries.date]);
+    return query.map((row) {
+      return BookDatePagesRow(
+        row.read(readingEntries.bookId)!,
+        row.read(readingEntries.date)!,
         row.read(total) ?? 0,
       );
     }).get();

@@ -131,13 +131,13 @@ void main() {
     final cubit = makeCubit();
     await pumpReader(tester, cubit);
 
-    cubit.onScrollOffset(4500); // char 4500 → page index 3 → display "p.4"
+    cubit.onScrollOffset(4500); // char 4500 → page index 1 → display "p.2"
     await tester.pump(); // animate the opacity in (start)
     await tester.pump(const Duration(milliseconds: 250)); // finish fade-in
 
     expect(badgeOpacity(tester), greaterThan(0));
     final loaded = cubit.state as ReaderLoaded;
-    expect(badgeText(tester), 'p.4 / ${loaded.totalPages}');
+    expect(badgeText(tester), 'p.2 / ${loaded.totalPages}');
 
     await cubit.close();
   });
@@ -149,22 +149,22 @@ void main() {
     await pumpReader(tester, cubit);
     final total = (cubit.state as ReaderLoaded).totalPages;
 
-    // Forward to page 5 first.
-    cubit.onScrollOffset(7500); // page index 5
+    // Forward to page index 3 first.
+    cubit.onScrollOffset(7500); // page index 3
     await tester.pump(const Duration(milliseconds: 250));
-    expect(badgeText(tester), 'p.6 / $total');
+    expect(badgeText(tester), 'p.4 / $total');
 
-    // Backward crossing to page 2.
-    cubit.onScrollOffset(3000); // page index 2
+    // Backward crossing to page index 1.
+    cubit.onScrollOffset(3000); // page index 1
     await tester.pump(const Duration(milliseconds: 250));
     expect(badgeOpacity(tester), greaterThan(0));
-    expect(badgeText(tester), 'p.3 / $total');
+    expect(badgeText(tester), 'p.2 / $total');
 
     // A jump (isJump:true) — the badge still fires (driver is pageChanges).
-    cubit.jumpToOffset(60000); // page index 40
+    cubit.jumpToOffset(60000); // page index 26
     await tester.pump(const Duration(milliseconds: 250));
     expect(badgeOpacity(tester), greaterThan(0));
-    expect(badgeText(tester), 'p.41 / $total');
+    expect(badgeText(tester), 'p.27 / $total');
 
     await cubit.close();
   });
@@ -175,7 +175,7 @@ void main() {
     final cubit = makeCubit();
     await pumpReader(tester, cubit);
 
-    cubit.onScrollOffset(4500); // page 3
+    cubit.onScrollOffset(4500); // page 1
     await tester.pump(const Duration(milliseconds: 250));
     expect(badgeOpacity(tester), greaterThan(0));
 
@@ -186,10 +186,10 @@ void main() {
 
     // Timer-reset: two changes 800 ms apart (each < the hold) keep it visible
     // past a single hold window, then it hides one hold after the LAST change.
-    cubit.onScrollOffset(6000); // page 4
+    cubit.onScrollOffset(6000); // page 3
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pump(const Duration(milliseconds: 800));
-    cubit.onScrollOffset(9000); // page 6 — resets the hold timer
+    cubit.onScrollOffset(9000); // page 4 — resets the hold timer
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pump(const Duration(milliseconds: 800));
     expect(

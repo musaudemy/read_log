@@ -12,26 +12,28 @@ abstract final class PeriodLabels {
   static final DateFormat _monthYear = DateFormat.yMMMM(); // June 2026
   static final DateFormat _monthShortDay = DateFormat.MMMd(); // Jun 7
   static final DateFormat _monthShort = DateFormat.MMM(); // Jun
+  static final DateFormat _monthFull = DateFormat.MMMM(); // June
   static final DateFormat _year = DateFormat.y(); // 2026
 
   /// `June 2026` — the calendar header / Day navigator label.
   static String monthYear(DateTime month) => _monthYear.format(month);
 
-  /// `Jun 7` — a short month/day used for week-span endpoints.
+  /// `Jun 7` — a short month/day used for week labels.
   static String monthDay(DateTime day) => _monthShortDay.format(day);
 
-  /// The span of a week bucket, e.g. `Jun 1 – Jun 7` (Mon … Sun).
-  static String weekSpan(DateRange range) =>
-      '${monthDay(range.start)} – ${monthDay(range.endInclusive)}';
+  /// A week bucket's label — just its **start** date, e.g. `Jun 1` (the Monday
+  /// the week begins). The week rows read as a clean date list rather than a
+  /// `Jun 1 – Jun 7` span (owner request 2026-06-16).
+  static String weekStart(DateRange range) => monthDay(range.start);
 
-  /// The label of a month bucket, e.g. `Jun 2026`.
-  static String monthBucket(DateRange range) =>
-      '${_monthShort.format(range.start)} ${_year.format(range.start)}';
+  /// The label of a month bucket — just the month name, e.g. `June` (the year is
+  /// the window header's job; the Month view is a single calendar year).
+  static String monthBucket(DateRange range) => _monthFull.format(range.start);
 
   /// The navigator's window label for [period] anchored at [anchor]:
   ///  * Day   → `June 2026` (the calendar month);
   ///  * Week  → `Apr – Jun 2026` (the 3-month window of weeks);
-  ///  * Month → `Jul 2025 – Jun 2026` (the rolling 12-month window).
+  ///  * Month → `2026` (the calendar year).
   static String windowLabel(Period period, DateTime anchor) {
     switch (period) {
       case Period.day:
@@ -42,8 +44,8 @@ abstract final class PeriodLabels {
         // fall in the previous month and end in the next (so a 3-month window
         // would render a 4–5 month span, e.g. "Mar – Jul"). The window ends in
         // the anchor's month and covers kWeekWindowMonths whole months. The
-        // per-week ROWS keep their (correct) Mon–Sun spans; only this header
-        // label is logical.
+        // per-week ROWS keep their (correct) Mon-first start labels; only this
+        // header label is logical.
         final weekStart = DateTime(
           anchor.year,
           anchor.month - (DateRange.kWeekWindowMonths - 1),
@@ -51,8 +53,8 @@ abstract final class PeriodLabels {
         );
         return _monthRangeLabel(weekStart, DateRange.startOfMonth(anchor));
       case Period.month:
-        final span = DateRange.forPeriod(period, anchor: anchor);
-        return _monthRangeLabel(span.start, span.endInclusive);
+        // The Month view is one calendar year — the header is just that year.
+        return _year.format(DateTime(anchor.year));
     }
   }
 

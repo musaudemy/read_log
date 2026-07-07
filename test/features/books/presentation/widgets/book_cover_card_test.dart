@@ -39,8 +39,8 @@ void main() {
 
   group('BookCoverCard', () {
     testWidgets(
-        'TC-R5-WID-001: cover from a binary renders an Image + title + author',
-        (tester) async {
+        'TC-R5-WID-001: cover from a binary renders an Image + title (no author '
+        'on the tile)', (tester) async {
       // The card decodes raw cover bytes (the extracted FB2 `<binary>`) via
       // Image.memory — an in-memory, format-agnostic decode (the same path the
       // reader's image nodes use), so it mounts deterministically in a widget
@@ -60,7 +60,8 @@ void main() {
       // No placeholder when a cover is present.
       expect(find.byType(BookCoverPlaceholder), findsNothing);
       expect(find.text('The Metamorphosis'), findsOneWidget);
-      expect(find.text('Franz Kafka'), findsOneWidget);
+      // The author is no longer shown on the tile (3-up grid).
+      expect(find.text('Franz Kafka'), findsNothing);
     });
 
     testWidgets('TC-R5-WID-002: no cover → placeholder (not a broken image)',
@@ -73,15 +74,18 @@ void main() {
       // The placeholder shows the title inside the cover region (2 instances:
       // the in-cover title + the under-cover title block).
       expect(find.text('The Metamorphosis'), findsNWidgets(2));
-      expect(find.text('Franz Kafka'), findsOneWidget);
+      // The author is no longer shown on the tile (3-up grid).
+      expect(find.text('Franz Kafka'), findsNothing);
     });
 
     testWidgets('TC-R5-WID-004: no RenderFlex overflow at textScaleFactor 2.0',
         (tester) async {
       await tester.pumpApp(
+        // A 3-up tile footprint (~120 wide at the 0.50 aspect ratio) — the denser
+        // grid is the tighter overflow case to guard.
         SizedBox(
-          width: 180,
-          height: 340,
+          width: 120,
+          height: 240,
           child: BookCoverCard(
             book: book(title: 'A Rather Long Title That Should Ellipsize'),
           ),

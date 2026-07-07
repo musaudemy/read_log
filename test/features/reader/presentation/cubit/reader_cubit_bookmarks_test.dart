@@ -36,7 +36,7 @@ void main() {
   late StreamController<List<UserBookmark>> bookmarksCtrl;
   late StreamController<List<Highlight>> highlightsCtrl;
 
-  // 90000 chars → 60 pages; pageSize 1500 (offset 3000 → page index 2).
+  // 90000 chars → 40 pages; pageSize 2285 (offset 3000 → page index 1).
   const book = ReaderBook(
     id: 7,
     title: 'War and Peace',
@@ -165,13 +165,13 @@ void main() {
         '"Page N"', () async {
       final cubit = build();
       await cubit.open(7);
-      // Scroll to offset 3000 → page index 2 → 1-based "Page 3".
+      // Scroll to offset 3000 → page index 1 → 1-based "Page 2".
       cubit.onScrollOffset(3000);
       expect(cubit.currentCharOffset, 3000);
-      expect(cubit.currentPage, 2);
+      expect(cubit.currentPage, 1);
 
       await cubit.bookmarkCurrentPage();
-      verify(() => bookmarksRepo.addBookmark(7, 3000, 'Page 3', any()))
+      verify(() => bookmarksRepo.addBookmark(7, 3000, 'Page 2', any()))
           .called(1);
       await cubit.close();
     });

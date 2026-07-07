@@ -24,8 +24,10 @@ abstract final class SyntheticPages {
   ///
   /// A **tunable named constant** (Q2 / ADR-2). Changing it re-labels pages but
   /// never invalidates a stored char offset, because positions are persisted as
-  /// offsets, not pages (C4).
-  static const int pageSize = 1500;
+  /// offsets, not pages (C4). Tuned 2026-06-16 from 1500 → **2285** so the page
+  /// count tracks mainstream readers (a book that read 329 pp at 1500 reads ~216 pp
+  /// at 2285, ≈ what other apps report).
+  static const int pageSize = 2285;
 
   /// Total synthetic pages for a book of [totalChars] characters.
   ///

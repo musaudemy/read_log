@@ -10,7 +10,7 @@ import '../../helpers/db_harness.dart';
 /// Synthetic-page page size used in the offset-independence assertion (ADR-2);
 /// the stored offset is a char offset, so a hypothetical pageSize tune must not
 /// change it.
-const int kPageSize = 1500;
+const int kPageSize = 2285;
 
 int _pageForOffset(int offset, int pageSize) => offset ~/ pageSize;
 
@@ -40,7 +40,7 @@ void main() {
           title: 'The Metamorphosis',
           author: const Value('Franz Kafka'),
           // totalPages is DERIVED by the importer from totalChars; here we set
-          // it consistently (ceil(90000/1500) == 60) to model that contract.
+          // it consistently (ceil(90000/2285) == 40) to model that contract.
           totalPages: (totalChars / kPageSize).ceil(),
           createdAt: DateTime.utc(2026, 6, 5),
           uuid: Value(uuid),
@@ -63,8 +63,8 @@ void main() {
     expect(book.filePath, 'books/uuid-fb2-1.fb2');
     expect(book.fileHash, 'deadbeef');
     expect(book.totalChars, 90000);
-    // Derived: ceil(90000 / 1500) == 60.
-    expect(book.totalPages, 60);
+    // Derived: ceil(90000 / 2285) == 40.
+    expect(book.totalPages, 40);
   });
 
   test('TC-R1-COL-002 offsets default to 0 on a freshly imported book',
@@ -103,8 +103,10 @@ void main() {
     // The stored value is a char offset — unchanged regardless of pageSize.
     expect(book!.confirmedOffset, 3000);
     // pageForOffset recomputes; same offset, different page index per pageSize.
+    // The 1500 → 2285 tune re-labels offset 3000 from page index 2 to page 1,
+    // but the stored offset itself is untouched.
     expect(_pageForOffset(book.confirmedOffset, 1500), 2);
-    expect(_pageForOffset(book.confirmedOffset, 2000), 1);
+    expect(_pageForOffset(book.confirmedOffset, 2285), 1);
   });
 
   test('series columns round-trip when present', () async {

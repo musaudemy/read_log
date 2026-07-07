@@ -1,40 +1,58 @@
-// WeeklyTotalsView widget specs — Stage 2b (TC-G-WEEK-001).
+// WeeklyTotalsView widget specs — per-book stacked bars (owner request
+// 2026-06-16).
 //
-// Renders weekRows (PeriodBuckets) as week rows: Mon..Sun span + total pages +
-// proportional bar. Chronological; a zero-page week still renders.
+// Renders weekStacks (StackedBuckets) as week rows: a start-date label + total
+// pages + a per-book stacked color bar, with a legend of the window's books.
+// Chronological; a zero-page week still renders a flat row.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:read_log/core/utils/date_range.dart';
+import 'package:read_log/features/statistics/domain/stacked_bucket.dart';
 import 'package:read_log/features/statistics/presentation/widgets/weekly_totals_view.dart';
 
 import '../../../../helpers/pump_app.dart';
 
 void main() {
   // Three consecutive Mon..Sun weeks in June 2026 (June 1 is a Monday).
-  List<PeriodBucket> weeks() => [
-        PeriodBucket(
-          DateRange(DateTime(2026, 6, 1), DateTime(2026, 6, 7)),
-          40,
-        ),
-        PeriodBucket(
-          DateRange(DateTime(2026, 6, 8), DateTime(2026, 6, 14)),
-          0,
-        ),
-        PeriodBucket(
-          DateRange(DateTime(2026, 6, 15), DateTime(2026, 6, 21)),
-          80,
-        ),
+  StackedBucket week(DateTime start, List<StackSegment> segments) {
+    final total = segments.fold<int>(0, (s, seg) => s + seg.pages);
+    return StackedBucket(
+      range: DateRange(start, DateTime(start.year, start.month, start.day + 6)),
+      total: total,
+      segments: segments,
+    );
+  }
+
+  const bookA = 1;
+  const bookB = 2;
+
+  StackSegment seg(int id, String title, int pages, int colorIndex) =>
+      StackSegment(
+        bookId: id,
+        title: title,
+        pages: pages,
+        colorIndex: colorIndex,
+      );
+
+  List<StackedBucket> weeks() => [
+        week(DateTime(2026, 6, 1), [seg(bookA, 'Book A', 40, 0)]),
+        week(DateTime(2026, 6, 8), const []), // a zero-page week
+        week(DateTime(2026, 6, 15), [
+          seg(bookA, 'Book A', 50, 0),
+          seg(bookB, 'Book B', 30, 1),
+        ]),
       ];
 
   group('WeeklyTotalsView (TC-G-WEEK-001)', () {
-    testWidgets('each week row shows its span + total pages, chronological',
+    testWidgets(
+        'each week row shows its start-date label + total, chronological',
         (tester) async {
       await tester.pumpApp(WeeklyTotalsView(weeks: weeks()));
 
-      // Span labels (intl MMMd: "Jun 1", "Jun 7", ...).
-      expect(find.text('Jun 1 – Jun 7'), findsOneWidget);
-      expect(find.text('Jun 8 – Jun 14'), findsOneWidget);
-      expect(find.text('Jun 15 – Jun 21'), findsOneWidget);
+      // Start-date labels (intl MMMd: "Jun 1", "Jun 8", "Jun 15").
+      expect(find.text('Jun 1'), findsOneWidget);
+      expect(find.text('Jun 8'), findsOneWidget);
+      expect(find.text('Jun 15'), findsOneWidget);
 
       // Totals.
       expect(find.text('40 pages'), findsOneWidget);
@@ -44,24 +62,15 @@ void main() {
     testWidgets('TC-G-WEEK-001b: a zero-page week still renders a row (0)',
         (tester) async {
       await tester.pumpApp(WeeklyTotalsView(weeks: weeks()));
-      // The empty middle week renders its span and a 0 total.
-      expect(find.text('Jun 8 – Jun 14'), findsOneWidget);
+      expect(find.text('Jun 8'), findsOneWidget);
       expect(find.text('0 pages'), findsOneWidget);
-      // One progress bar per week (3).
-      expect(find.byType(LinearProgressIndicator), findsNWidgets(3));
     });
 
-    testWidgets('bars are proportional to the busiest week', (tester) async {
+    testWidgets('a per-book legend maps each book to a color', (tester) async {
       await tester.pumpApp(WeeklyTotalsView(weeks: weeks()));
-      final bars = tester
-          .widgetList<LinearProgressIndicator>(
-            find.byType(LinearProgressIndicator),
-          )
-          .toList();
-      // Week order: 40 (=0.5), 0 (=0), 80 (=1.0) — max is 80.
-      expect(bars[0].value, closeTo(0.5, 1e-9));
-      expect(bars[1].value, 0.0);
-      expect(bars[2].value, closeTo(1.0, 1e-9));
+      // The legend lists both books that appear in the window.
+      expect(find.text('Book A'), findsOneWidget);
+      expect(find.text('Book B'), findsOneWidget);
     });
 
     testWidgets('builds under dark theme without exception', (tester) async {

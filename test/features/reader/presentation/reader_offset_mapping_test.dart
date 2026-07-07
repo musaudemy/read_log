@@ -411,7 +411,7 @@ void main() {
       'persisted bookmark never raises confirmed / never finishes',
       (tester) async {
     // The regression seed: persisted bookmark deep in the book, confirmed 0.
-    const deepOffset = 45000; // ~page 30
+    const deepOffset = 45000; // ~page 19
     await pumpHome(tester);
 
     for (var cycle = 0; cycle < 3; cycle++) {
@@ -517,9 +517,9 @@ void main() {
       'TC-NAV-CORRUPT-002 (AC-2A/R-D): ×N alternating system-back + background, '
       'dwelling on the restored position, never raises confirmed past the seed',
       (tester) async {
-    // A realistic resume: confirmed at page 5 (char 7500), bookmark at page 30.
+    // A realistic resume: confirmed at page 3 (char 7500), bookmark at page 19.
     const confirmedSeed = 7500;
-    const confirmedPage = 5;
+    const confirmedPage = 3;
     const bookmarkSeed = 45000;
     await pumpHome(tester);
 
@@ -534,15 +534,15 @@ void main() {
         ),
       );
 
-      // The restore landed at page 30 as a JUMP (never confirmed). The user
+      // The restore landed at page 19 as a JUMP (never confirmed). The user
       // does NOT read forward. To exercise a multi-rebuild + dwell that does
-      // NOT scroll past confirmed, do a genuine *backward* re-read to page 3
-      // (char 4500, BELOW the confirmed seed at page 5) and dwell: monotonic
+      // NOT scroll past confirmed, do a genuine *backward* re-read to page 1
+      // (char 4500, BELOW the confirmed seed at page 3) and dwell: monotonic
       // confirmed (AC-R11) can never be lowered, and certainly never rises to
       // the bookmark page or the tail. (We deliberately do not emit a scroll at
       // the restored offset — in the real widget the _programmaticJump guard
       // suppresses that report; a still user produces no scroll at all.)
-      cubit.onScrollOffset(4500); // page 3 — backward of the seed
+      cubit.onScrollOffset(4500); // page 1 — backward of the seed
       now.advance(const Duration(milliseconds: 1600));
 
       if (cycle.isEven) {
@@ -574,7 +574,7 @@ void main() {
     ).captured.cast<int>();
     expect(pages, isNotEmpty);
     for (final p in pages) {
-      // Confirmed may be the seed (page 5) but never the bookmark page (30) and
+      // Confirmed may be the seed (page 3) but never the bookmark page (19) and
       // never the tail. A dwell at the restored bookmark must not count as a
       // contiguous read above the seed.
       expect(
@@ -599,7 +599,7 @@ void main() {
     final cubit = cubitFor(bookWith());
     await pumpReaderRoute(tester, cubit);
 
-    // Dwell-read forward to page 3 (char 4500) as a genuine user scroll.
+    // Dwell-read forward to page 1 (char 4500) as a genuine user scroll.
     cubit.onScrollOffset(4500);
     now.advance(const Duration(milliseconds: 1600));
 
@@ -607,8 +607,8 @@ void main() {
     expect(popped, isTrue);
     await settleReader(tester);
 
-    // page 3 == confirmed for char 4500 → committed once.
-    verify(() => bookRepo.updateCurrentPage(7, 3, now: any(named: 'now')))
+    // page 1 == confirmed for char 4500 → committed once.
+    verify(() => bookRepo.updateCurrentPage(7, 1, now: any(named: 'now')))
         .called(1);
 
     await cubit.close();

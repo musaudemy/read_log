@@ -43,9 +43,11 @@ class DateRange extends Equatable {
   ///    Mon–Sun weeks: it starts on the Monday on/before the first month's first
   ///    day and ends on the Sunday on/after the last month's last day, so every
   ///    bucket in [weeksIn] is a complete week.
-  ///  * [Period.month] → a **12-month window** ([kMonthWindowMonths] months)
-  ///    ending in [anchor]'s month (rolling year). Each bucket is a calendar
-  ///    month (see [monthsIn]).
+  ///  * [Period.month] → the **whole calendar year** of [anchor] (Jan 1 … Dec
+  ///    31), so the Month view always reads January → December regardless of the
+  ///    current month (owner request 2026-06-16). Each bucket is a calendar month
+  ///    (see [monthsIn]); the window's *year* is what matters (the anchor's month
+  ///    is ignored). [kMonthWindowMonths] (= 12) is the year's month count.
   static DateRange forPeriod(Period period, {required DateTime anchor}) {
     switch (period) {
       case Period.day:
@@ -65,10 +67,10 @@ class DateRange extends Equatable {
         final end = endOfWeek(lastMonthEnd);
         return DateRange(start, end);
       case Period.month:
-        // A rolling 12-month window ending the anchor's month.
-        final start =
-            DateTime(anchor.year, anchor.month - (kMonthWindowMonths - 1), 1);
-        final end = DateTime(anchor.year, anchor.month + 1, 0);
+        // The full calendar year of the anchor: Jan 1 … Dec 31. monthsIn() then
+        // partitions it into the 12 calendar months Jan…Dec.
+        final start = DateTime(anchor.year, 1, 1);
+        final end = DateTime(anchor.year, 12, 31);
         return DateRange(start, end);
     }
   }
@@ -95,11 +97,18 @@ class DateRange extends Equatable {
   /// to [now] — i.e. the window already reaches the present period, so paging
   /// forward is **clamped** (D-FUTURE: no empty future windows).
   ///
-  /// True ⇒ a "next" is allowed; false ⇒ "next" is disabled. Compared on the
-  /// **first of the month** so the time-of-day of [now]/[anchor] is irrelevant.
-  /// All windows for this app end on the anchor's month, so the test is simply
-  /// "is the anchor's month strictly before now's month".
+  /// True ⇒ a "next" is allowed; false ⇒ "next" is disabled.
+  ///
+  ///  * Day/Week windows end on the anchor's month, so the test is "is the
+  ///    anchor's month strictly before now's month" (compared on the first of the
+  ///    month, so the time-of-day is irrelevant).
+  ///  * The **Month** window is a whole calendar **year**, so paging forward is
+  ///    allowed only while the anchor's *year* is strictly before now's year (no
+  ///    empty future years).
   static bool canStepForward(Period period, DateTime anchor, DateTime now) {
+    if (period == Period.month) {
+      return anchor.year < now.year;
+    }
     final anchorMonth = DateTime(anchor.year, anchor.month, 1);
     final nowMonth = DateTime(now.year, now.month, 1);
     return anchorMonth.isBefore(nowMonth);

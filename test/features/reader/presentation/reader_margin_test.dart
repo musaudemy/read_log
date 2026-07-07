@@ -5,16 +5,17 @@
 // margin is the sole horizontal-width control (`none → fraction 0 → full width`).
 //
 //  * TC-MARGIN-PURE-001: the pure `readingMarginFraction` map
-//    (none → 0.0, small → 0.04, medium → 0.10, large → 0.18 — strictly
+//    (none → 0.0, small → 0.02, medium → 0.05, large → 0.09 — strictly
 //    increasing, ~doubling so the steps are clearly distinct and Small is
-//    genuinely small). No `AppSpacing` constants, no width — a pure fraction.
+//    genuinely small; halved 2026-06-16 from 0.04/0.10/0.18). No `AppSpacing`
+//    constants, no width — a pure fraction.
 //  * TC-MARGIN-DEFAULT (AC-T2): a fresh/global-default book (margin none) lays
 //    the list out with 0 horizontal padding (vertical xl unchanged) AND no 680
 //    cap wraps the content (full width on every screen size).
 //  * TC-MARGIN-LIVE-001 (AC-T1): changing the margin via the cubit changes the
 //    list's horizontal padding live; the inset is `width * fraction`.
 //  * TC-MARGIN-PROPORTIONAL (AC-T1): driven at width 400 the per-side insets are
-//    0 / 16 / 40 / 72; at width 900 they are 0 / 36 / 90 / 162 — they scale with
+//    0 / 8 / 20 / 36; at width 900 they are 0 / 18 / 45 / 81 — they scale with
 //    screen width (Small stays small in landscape; Medium/Large stay distinct).
 //  * TC-MARGIN-FULLWIDTH (AC-T2): NO ancestor `ConstrainedBox` of the reader body
 //    list carries the old 680 cap, at any margin — the cap was removed.
@@ -43,12 +44,12 @@ void main() {
 
   group('TC-MARGIN-PURE-001: readingMarginFraction', () {
     test(
-        'none → 0.0; small/medium/large → 0.04/0.10/0.18 '
+        'none → 0.0; small/medium/large → 0.02/0.05/0.09 '
         '(strictly increasing, ~doubling — Small genuinely small)', () {
       expect(readingMarginFraction(ReadingMargin.none), 0.0);
-      expect(readingMarginFraction(ReadingMargin.small), 0.04);
-      expect(readingMarginFraction(ReadingMargin.medium), 0.10);
-      expect(readingMarginFraction(ReadingMargin.large), 0.18);
+      expect(readingMarginFraction(ReadingMargin.small), 0.02);
+      expect(readingMarginFraction(ReadingMargin.medium), 0.05);
+      expect(readingMarginFraction(ReadingMargin.large), 0.09);
 
       // Strictly increasing — and each step is clearly bigger than the last
       // (AC-T1: clearly distinct; not a tiny 4–8 px run that read identical).
@@ -73,19 +74,19 @@ void main() {
       double inset(double width, ReadingMargin m) =>
           width * readingMarginFraction(m);
 
-      // Width 400 (a phone in portrait): 0 / 16 / 40 / 72.
+      // Width 400 (a phone in portrait): 0 / 8 / 20 / 36.
       expect(inset(400, ReadingMargin.none), 0);
-      expect(inset(400, ReadingMargin.small), 16);
-      expect(inset(400, ReadingMargin.medium), 40);
-      expect(inset(400, ReadingMargin.large), 72);
+      expect(inset(400, ReadingMargin.small), 8);
+      expect(inset(400, ReadingMargin.medium), 20);
+      expect(inset(400, ReadingMargin.large), 36);
 
-      // Width 900 (a phone in landscape / a tablet): 0 / 36 / 90 / 162 — the
+      // Width 900 (a phone in landscape / a tablet): 0 / 18 / 45 / 81 — the
       // SAME setting yields a bigger gutter on a wider screen, so Small stays
       // genuinely small and Medium/Large stay distinct (the landscape fix).
       expect(inset(900, ReadingMargin.none), 0);
-      expect(inset(900, ReadingMargin.small), 36);
-      expect(inset(900, ReadingMargin.medium), 90);
-      expect(inset(900, ReadingMargin.large), 162);
+      expect(inset(900, ReadingMargin.small), 18);
+      expect(inset(900, ReadingMargin.medium), 45);
+      expect(inset(900, ReadingMargin.large), 81);
     });
   });
 
@@ -229,10 +230,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final pad = listPadding(tester);
-      // 800 * 0.18 = 144 per side (proportional — not a fixed token).
+      // 800 * 0.09 = 72 per side (proportional — not a fixed token).
       expect(pad.left, 800 * readingMarginFraction(ReadingMargin.large));
-      expect(pad.left, 144);
-      expect(pad.right, 144);
+      expect(pad.left, 72);
+      expect(pad.right, 72);
       // Vertical padding is still xl.
       expect(pad.top, AppSpacing.xl);
       expect(pad.bottom, AppSpacing.xl);
@@ -242,7 +243,7 @@ void main() {
 
     testWidgets(
         'TC-MARGIN-PROPORTIONAL (AC-T1): per-side insets scale with screen '
-        'width — 400 → 0/16/40/72; 900 → 0/36/90/162 (Small small; steps '
+        'width — 400 → 0/8/20/36; 900 → 0/18/45/81 (Small small; steps '
         'distinct in landscape)', (tester) async {
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -270,17 +271,17 @@ void main() {
       // Width 400 (phone portrait).
       await assertInsetsAt(tester, 400, const {
         ReadingMargin.none: 0,
-        ReadingMargin.small: 16,
-        ReadingMargin.medium: 40,
-        ReadingMargin.large: 72,
+        ReadingMargin.small: 8,
+        ReadingMargin.medium: 20,
+        ReadingMargin.large: 36,
       });
 
       // Width 900 (phone landscape / tablet): same settings, bigger gutters.
       await assertInsetsAt(tester, 900, const {
         ReadingMargin.none: 0,
-        ReadingMargin.small: 36,
-        ReadingMargin.medium: 90,
-        ReadingMargin.large: 162,
+        ReadingMargin.small: 18,
+        ReadingMargin.medium: 45,
+        ReadingMargin.large: 81,
       });
     });
 
